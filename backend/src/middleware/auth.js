@@ -32,6 +32,17 @@ const protect = async (req, res, next) => {
         });
       }
 
+      if (
+        req.user.passwordChangedAt &&
+        decoded.iat &&
+        decoded.iat * 1000 < new Date(req.user.passwordChangedAt).getTime() - 1000
+      ) {
+        return res.status(401).json({
+          success: false,
+          error: 'Password was recently changed. Please sign in again.',
+        });
+      }
+
       return next();
     } catch (error) {
       return res.status(401).json({

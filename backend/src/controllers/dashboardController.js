@@ -101,7 +101,7 @@ const getDashboardSummary = async (req, res, next) => {
     const warningAlertsCount = activeAlerts.filter((a) => a.severity === 'Warning').length;
     const criticalAlertsCount = activeAlerts.filter((a) => a.severity === 'Critical').length;
 
-    // Build unified clean activity items for dashboard activity feed
+    // Build unified clean activity items from real audit logs only
     const activities = recentAuditLogs.map((log) => ({
       _id: log._id,
       category: log.action.toLowerCase().includes('login') ? 'login' : log.action.toLowerCase().replace(/_/g, ' '),
@@ -110,52 +110,21 @@ const getDashboardSummary = async (req, res, next) => {
       status: log.status,
     }));
 
-    // If no audit logs yet, create standard seed-friendly activity stream
-    if (activities.length === 0) {
-      activities.push(
-        {
-          _id: 'act-1',
-          category: 'login',
-          title: `User ${req.user?.email || 'admin@simpel.ai'} logged in`,
-          timestamp: new Date().toISOString(),
-        },
-        {
-          _id: 'act-2',
-          category: 'login',
-          title: `User ${req.user?.email || 'admin@simpel.ai'} logged in`,
-          timestamp: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
-        },
-        {
-          _id: 'act-3',
-          category: 'login',
-          title: `User ${req.user?.email || 'admin@simpel.ai'} logged in`,
-          timestamp: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
-        },
-        {
-          _id: 'act-4',
-          category: 'logout',
-          title: `User logged out`,
-          timestamp: new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString(),
-        }
-      );
-    }
-
     // Infrastructure health score (0-100)
     const healthScore = serverCount > 0
       ? Math.max(0, Math.round(((healthyCount * 1.0 + warningCount * 0.5) / serverCount) * 100))
       : 100;
 
-    // Telemetry trend points (simulated 24h trend for dashboard overview charts)
-    const telemetryTrends = Array.from({ length: 12 }).map((_, i) => {
-      const hour = (new Date().getHours() - (11 - i) * 2 + 24) % 24;
-      const hourStr = `${hour.toString().padStart(2, '0')}:00`;
-      return {
-        time: hourStr,
-        avgCpu: Math.min(95, Math.max(10, Math.round(avgCpu + Math.sin(i) * 12 + (i % 3 === 0 ? 5 : -3)))),
-        avgMemory: Math.min(95, Math.max(20, Math.round(avgMemory + Math.cos(i) * 6))),
-        networkTraffic: Math.round(180 + Math.sin(i * 0.8) * 80 + i * 5),
-      };
-    });
+    // Telemetry trend snapshot grounded in real fleet averages (no synthetic sine waves)
+    const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const telemetryTrends = serverCount > 0
+      ? [{
+          time: nowTime,
+          avgCpu,
+          avgMemory,
+          networkTraffic: Math.round(servers.reduce((sum, s) => sum + (s.network?.incomingMbps || 0) + (s.network?.outgoingMbps || 0), 0)),
+        }]
+      : [];
 
     res.json({
       success: true,

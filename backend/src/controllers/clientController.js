@@ -3,6 +3,7 @@ const Project = require('../models/Project');
 const Server = require('../models/Server');
 const { logAudit } = require('../services/auditService');
 const { clientFilter, serverScopeFilter } = require('../middleware/scope');
+const { pickFields } = require('../middleware/security');
 
 // @desc    Get all clients
 // @route   GET /api/clients
@@ -111,7 +112,8 @@ const updateClient = async (req, res, next) => {
       return res.status(404).json({ success: false, error: 'Client not found' });
     }
 
-    client = await Client.findByIdAndUpdate(req.params.id, req.body, {
+    const safeUpdate = pickFields(req.body, ['name', 'description', 'status', 'contactEmail', 'tier', 'sla', 'billingReference']);
+    client = await Client.findByIdAndUpdate(req.params.id, safeUpdate, {
       new: true,
       runValidators: true,
     });

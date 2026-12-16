@@ -3,6 +3,7 @@ const Environment = require('../models/Environment');
 const Server = require('../models/Server');
 const { logAudit } = require('../services/auditService');
 const { clientFilter, serverScopeFilter } = require('../middleware/scope');
+const { pickFields } = require('../middleware/security');
 
 // @desc    Get all projects (optionally filter by clientId)
 // @route   GET /api/projects
@@ -124,7 +125,8 @@ const updateProject = async (req, res, next) => {
       req.body.techStack = req.body.techStack.split(',').map(s => s.trim());
     }
 
-    project = await Project.findByIdAndUpdate(req.params.id, req.body, {
+    const safeUpdate = pickFields(req.body, ['name', 'description', 'repositoryUrl', 'techStack', 'status', 'leadDevOps']);
+    project = await Project.findByIdAndUpdate(req.params.id, safeUpdate, {
       new: true,
       runValidators: true,
     });

@@ -141,15 +141,26 @@ function initSSHBridge(httpServer) {
 
       ws.send(`\x1b[36mConnecting to ${username}@${host}:${port}${vaultKeyMeta ? ` (key: ${vaultKeyMeta.name})` : customKey ? ' (custom SSH key)' : ''}...\x1b[0m\r\n`);
 
-      // 4. Optional sandbox emulation (dev/demo only when explicitly requested)
-      if (!isProduction && (forceEmulate || (host.startsWith('142.93.') && !password && !privateKey))) {
+      // Optional sandbox emulation ONLY when explicitly enabled in non-production development
+      if (!isProduction && process.env.ALLOW_EMULATED_TERMINAL === 'true' && forceEmulate) {
         startEmulatedShell(ws, { host, username, serverNode, user });
         return;
       }
 
-      // 5. Connect via Real SSH (ssh2)
+      // 5. Connect via Real SSH (ssh2) with idle session timeout (15 min)
       const sshClient = new Client();
       let stream = null;
+      let idleTimer = null;
+      const resetIdle = () => {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          if (ws.readyState === ws.OPEN) {
+            ws.send('\r\n\x1b[33m[Session Closed] SSH terminal timed out after 15 minutes of inactivity.\x1b[0m\r\n');
+            ws.close(4008, 'Idle timeout');
+          }
+          sshClient.end();
+        }, 15 * 60 * 1000);
+      };
 
       sshClient.on('ready', () => {
         ws.send(`\x1b[32m[SSH Connected] Established secure session with ${host}\x1b[0m\r\n\r\n`);
@@ -174,14 +185,17 @@ function initSSHBridge(httpServer) {
           }
 
           stream = sshStream;
+          resetIdle();
 
           sshStream.on('data', (data) => {
+            resetIdle();
             if (ws.readyState === ws.OPEN) {
               ws.send(data.toString('utf-8'));
             }
           });
 
           sshStream.on('close', () => {
+            if (idleTimer) clearTimeout(idleTimer);
             ws.send('\r\n\x1b[33m[SSH Connection Closed by Remote Host]\x1b[0m\r\n');
             ws.close();
             sshClient.end();
@@ -197,6 +211,7 @@ function initSSHBridge(httpServer) {
 
       // Handle messages from browser xterm.js
       ws.on('message', (msg) => {
+        resetIdle();
         try {
           const str = msg.toString();
           if (str.startsWith('{') && str.endsWith('}')) {
@@ -215,6 +230,7 @@ function initSSHBridge(httpServer) {
       });
 
       ws.on('close', () => {
+        if (idleTimer) clearTimeout(idleTimer);
         if (sshClient) sshClient.end();
       });
 

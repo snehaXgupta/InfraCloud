@@ -5,6 +5,7 @@ const { getAllRolePermissions, getUserEffectivePermissions } = require('../servi
 const { logAudit } = require('../services/auditService');
 const { GLOBAL_ROLES, allowedClientIds } = require('../middleware/scope');
 const { ROLES: R } = require('../middleware/auth');
+const { validatePasswordStrength } = require('../middleware/security');
 
 // Validates a list of client ids for scope assignment; returns null if any id is unknown.
 const resolveClientIds = async (ids) => {
@@ -181,8 +182,9 @@ const createUser = async (req, res, next) => {
   try {
     const { name, email, password, role, customPermissions } = req.body;
 
-    if (!password || password.length < 8) {
-      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
+    const pwdErr = validatePasswordStrength(password);
+    if (pwdErr) {
+      return res.status(400).json({ success: false, error: pwdErr });
     }
 
     const targetRole = role || 'Client Viewer';

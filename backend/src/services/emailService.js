@@ -209,7 +209,39 @@ const verifySMTP = async () => {
   }
 };
 
+/**
+ * Send password reset link via configured SMTP
+ */
+const sendPasswordResetEmail = async ({ to, name, resetUrl }) => {
+  const transporter = getTransporter();
+  if (!transporter) {
+    console.log('[SMTP Notice] Password reset email skipped: SMTP credentials missing in .env');
+    return { success: false, reason: 'SMTP credentials missing in .env' };
+  }
+  try {
+    const info = await transporter.sendMail({
+      from: `"${process.env.SMTP_FROM_NAME || 'InfraCloud Security'}" <${process.env.SMTP_USER}>`,
+      to,
+      subject: 'Password Reset Request — InfraCloud Control Plane',
+      html: `
+        <div style="font-family: sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #0c0e14; color: #f1f5f9; border-radius: 12px;">
+          <h2 style="margin-top: 0;">Reset your password</h2>
+          <p>Hi ${String(name || 'there').replace(/[<>]/g, '')},</p>
+          <p>We received a request to reset your InfraCloud account password. This link expires in <strong>15 minutes</strong>.</p>
+          <p style="margin: 24px 0;"><a href="${resetUrl}" style="background: #ffffff; color: #000000; padding: 10px 18px; border-radius: 6px; text-decoration: none; font-weight: 600;">Reset Password</a></p>
+          <p style="font-size: 12px; color: #94a3b8;">If you did not request this, you can safely ignore this email.</p>
+        </div>
+      `,
+    });
+    return { success: true, messageId: info.messageId };
+  } catch (err) {
+    console.error('[SMTP Error] Failed to send reset email:', err.message);
+    return { success: false, error: err.message };
+  }
+};
+
 module.exports = {
   sendAlertEmail,
+  sendPasswordResetEmail,
   verifySMTP,
 };

@@ -9,6 +9,7 @@ const rateLimit = require('express-rate-limit');
 const { isProduction, CLIENT_URL } = require('./config/env');
 const connectDB = require('./config/db');
 const errorHandler = require('./middleware/error');
+const { nosqlSanitize } = require('./middleware/security');
 const { isPrometheusUp } = require('./services/prometheusService');
 const { startHeartbeatSweeper } = require('./services/thresholdAlerts');
 const { startCostIngestion } = require('./services/costService');
@@ -25,15 +26,33 @@ const app = express();
 // Behind Caddy/nginx: trust the first proxy so req.ip and req.protocol are the client's.
 app.set('trust proxy', 1);
 
-// CSP is left to the reverse proxy; the SPA uses inline styles from its chart library.
-app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false }));
+// Security headers; HSTS only enabled when HTTPS is active (ENABLE_HSTS=true)
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+    hsts: process.env.ENABLE_HSTS === 'true' ? { maxAge: 31536000, includeSubDomains: true } : false,
+    frameguard: { action: 'deny' },
+  })
+);
 
 // Prometheus remote_write gateway (raw protobuf body, agent-token auth) — mounted before JSON parsing
-app.use('/ingest', require('./routes/ingestRoutes'));
+app.use(
+  '/ingest',
+  rateLimit({ windowMs: 60 * 1000, limit: Number(process.env.INGEST_RATE_LIMIT || 600), standardHeaders: 'draft-7', legacyHeaders: false }),
+  require('./routes/ingestRoutes')
+);
 
 // Middlewares
 app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+app.use(nosqlSanitize);
+
+// General API rate limit to protect against abuse
+app.use(
+  '/api',
+  rateLimit({ windowMs: 15 * 60 * 1000, limit: Number(process.env.API_RATE_LIMIT || 600), standardHeaders: 'draft-7', legacyHeaders: false })
+);
 
 // The production build is served from this same origin; cross-origin access is only for the dev server.
 const clientUrls = [CLIENT_URL, process.env.RENDER_EXTERNAL_URL].filter(Boolean).join(',');

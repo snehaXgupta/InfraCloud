@@ -1,18 +1,24 @@
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const { JWT_SECRET } = require('../config/env');
+const { JWT_SECRET, CLIENT_URL } = require('../config/env');
 const User = require('../models/User');
 const Client = require('../models/Client');
 const Project = require('../models/Project');
 const Environment = require('../models/Environment');
 const { logAudit } = require('../services/auditService');
 const { getAllRolePermissions, getUserEffectivePermissions } = require('../services/rolePermissionService');
+const { validatePasswordStrength } = require('../middleware/security');
+const { sendPasswordResetEmail } = require('../services/emailService');
+
+const MAX_FAILED_LOGINS = 5;
+const LOCK_DURATION_MS = 15 * 60 * 1000;
 
 const generateToken = (id) => {
   return jwt.sign(
     { id },
     JWT_SECRET,
-    { expiresIn: '30d' }
+    { expiresIn: process.env.JWT_EXPIRES_IN || '1d' }
   );
 };
 
@@ -37,7 +43,8 @@ const login = async (req, res, next) => {
       });
     }
 
-    const user = await User.findOne({ email }).select('+passwordHash');
+    const cleanEmail = String(email || '').toLowerCase().trim();
+    const user = await User.findOne({ email: cleanEmail }).select('+passwordHash');
 
     if (!user) {
       return res.status(401).json({
@@ -46,16 +53,37 @@ const login = async (req, res, next) => {
       });
     }
 
-    const isMatch = await user.matchPassword(password);
+    if (user.lockUntil && user.lockUntil > new Date()) {
+      const minsLeft = Math.ceil((user.lockUntil.getTime() - Date.now()) / 60000);
+      return res.status(423).json({
+        success: false,
+        error: `Account temporarily locked due to too many failed logins. Try again in ${minsLeft} minute(s).`,
+      });
+    }
+
+    if (user.status === 'suspended') {
+      return res.status(403).json({
+        success: false,
+        error: 'Your account has been suspended. Contact your administrator.',
+      });
+    }
+
+    const isMatch = await user.matchPassword(String(password));
     if (!isMatch) {
+      user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+      if (user.failedLoginAttempts >= MAX_FAILED_LOGINS) {
+        user.lockUntil = new Date(Date.now() + LOCK_DURATION_MS);
+      }
+      await user.save({ validateBeforeSave: false });
+
       await logAudit({
         req,
         user,
-        action: 'AUTH_LOGIN_FAILED',
+        action: user.lockUntil ? 'AUTH_LOGIN_LOCKED' : 'AUTH_LOGIN_FAILED',
         resourceType: 'Auth',
-        resourceName: email,
+        resourceName: cleanEmail,
         status: 'Failed',
-        details: { reason: 'Password mismatch' },
+        details: { reason: 'Password mismatch', failedAttempts: user.failedLoginAttempts },
       });
 
       return res.status(401).json({
@@ -64,6 +92,8 @@ const login = async (req, res, next) => {
       });
     }
 
+    user.failedLoginAttempts = 0;
+    user.lockUntil = undefined;
     user.lastLogin = new Date();
     await user.save({ validateBeforeSave: false });
 
@@ -121,8 +151,9 @@ const register = async (req, res, next) => {
     if (!name || !String(name).trim()) {
       return res.status(400).json({ success: false, error: 'Please provide your name' });
     }
-    if (!password || password.length < 8) {
-      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
+    const pwdErr = validatePasswordStrength(password);
+    if (pwdErr) {
+      return res.status(400).json({ success: false, error: pwdErr });
     }
 
     if (mongoose.connection.readyState !== 1) {
@@ -248,38 +279,139 @@ const getMe = async (req, res, next) => {
 // @access  Private
 const updateProfile = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id);
-
-    if (user) {
-      user.name = req.body.name || user.name;
-      if (req.body.password) {
-        user.passwordHash = req.body.password;
-      }
-      const updatedUser = await user.save();
-
-      await logAudit({
-        req,
-        user: updatedUser,
-        action: 'USER_PROFILE_UPDATE',
-        resourceType: 'User',
-        resourceId: updatedUser._id,
-        resourceName: updatedUser.name,
-        status: 'Success',
-      });
-
-      res.json({
-        success: true,
-        user: {
-          id: updatedUser._id,
-          name: updatedUser.name,
-          email: updatedUser.email,
-          role: updatedUser.role,
-        },
-      });
+    const user = await User.findById(req.user._id).select('+passwordHash');
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
     }
+
+    if (req.body.name && String(req.body.name).trim()) {
+      user.name = String(req.body.name).trim();
+    }
+    if (req.body.password) {
+      if (!req.body.currentPassword) {
+        return res.status(400).json({ success: false, error: 'Please enter your current password to set a new password' });
+      }
+      const validCurrent = await user.matchPassword(String(req.body.currentPassword));
+      if (!validCurrent) {
+        return res.status(401).json({ success: false, error: 'Current password is incorrect' });
+      }
+      const pwdErr = validatePasswordStrength(req.body.password);
+      if (pwdErr) {
+        return res.status(400).json({ success: false, error: pwdErr });
+      }
+      user.passwordHash = req.body.password;
+      user.passwordChangedAt = new Date();
+    }
+
+    const updatedUser = await user.save();
+
+    await logAudit({
+      req,
+      user: updatedUser,
+      action: 'USER_PROFILE_UPDATE',
+      resourceType: 'User',
+      resourceId: updatedUser._id,
+      resourceName: updatedUser.name,
+      status: 'Success',
+    });
+
+    res.json({
+      success: true,
+      user: {
+        id: updatedUser._id,
+        name: updatedUser.name,
+        email: updatedUser.email,
+        role: updatedUser.role,
+      },
+    });
   } catch (error) {
     next(error);
   }
 };
 
-module.exports = { login, register, getMe, updateProfile };
+// @desc    Request password reset link
+// @route   POST /api/auth/forgot-password
+// @access  Public
+const forgotPassword = async (req, res, next) => {
+  try {
+    const cleanEmail = String(req.body.email || '').toLowerCase().trim();
+    const user = cleanEmail ? await User.findOne({ email: cleanEmail }) : null;
+
+    if (user && user.status !== 'suspended') {
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      user.resetPasswordToken = crypto.createHash('sha256').update(rawToken).digest('hex');
+      user.resetPasswordExpires = new Date(Date.now() + 15 * 60 * 1000);
+      await user.save({ validateBeforeSave: false });
+
+      const baseUrl = String(CLIENT_URL || 'http://localhost:5173').split(',')[0].trim().replace(/\/$/, '');
+      const resetUrl = `${baseUrl}/login?resetToken=${rawToken}`;
+      await sendPasswordResetEmail({ to: user.email, name: user.name, resetUrl });
+
+      await logAudit({
+        req,
+        user,
+        action: 'AUTH_PASSWORD_RESET_REQUESTED',
+        resourceType: 'Auth',
+        resourceName: user.email,
+        status: 'Success',
+      });
+    }
+
+    // Generic response prevents account enumeration
+    res.json({
+      success: true,
+      message: 'If an active account exists for that email, a password reset link has been dispatched.',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Complete password reset with token
+// @route   POST /api/auth/reset-password
+// @access  Public
+const resetPassword = async (req, res, next) => {
+  try {
+    const { token, password } = req.body;
+    if (!token || !String(token).trim()) {
+      return res.status(400).json({ success: false, error: 'Reset token is required' });
+    }
+    const pwdErr = validatePasswordStrength(password);
+    if (pwdErr) {
+      return res.status(400).json({ success: false, error: pwdErr });
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(String(token).trim()).digest('hex');
+    const user = await User.findOne({
+      resetPasswordToken: tokenHash,
+      resetPasswordExpires: { $gt: new Date() },
+    }).select('+resetPasswordToken +resetPasswordExpires');
+
+    if (!user) {
+      return res.status(400).json({ success: false, error: 'Reset token is invalid or has expired' });
+    }
+
+    user.passwordHash = password;
+    user.passwordChangedAt = new Date();
+    user.failedLoginAttempts = 0;
+    user.lockUntil = undefined;
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpires = undefined;
+    await user.save();
+
+    await logAudit({
+      req,
+      user,
+      action: 'AUTH_PASSWORD_RESET_COMPLETED',
+      resourceType: 'Auth',
+      resourceName: user.email,
+      status: 'Success',
+    });
+
+    res.json({ success: true, message: 'Password updated successfully. You can now sign in.' });
+  } catch (error) {
+    next(error);
+  }
+};
+
+module.exports = { login, register, getMe, updateProfile, forgotPassword, resetPassword };

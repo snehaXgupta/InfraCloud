@@ -8,6 +8,7 @@ const Operation = require('../models/Operation');
 const { logAudit } = require('../services/auditService');
 const { clientFilter, serverScopeFilter } = require('../middleware/scope');
 const { rateFor, CURRENCY } = require('../services/costService');
+const { escapeRegex, pickFields } = require('../middleware/security');
 
 // @desc    Get all servers with optional query filters
 // @route   GET /api/servers
@@ -24,11 +25,12 @@ const getServers = async (req, res, next) => {
     if (provider && provider !== 'all') query.provider = provider;
 
     if (search) {
+      const rx = escapeRegex(search);
       query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { hostname: { $regex: search, $options: 'i' } },
-        { 'network.publicIp': { $regex: search, $options: 'i' } },
-        { tags: { $in: [new RegExp(search, 'i')] } },
+        { name: { $regex: rx, $options: 'i' } },
+        { hostname: { $regex: rx, $options: 'i' } },
+        { 'network.publicIp': { $regex: rx, $options: 'i' } },
+        { tags: { $in: [new RegExp(rx, 'i')] } },
       ];
     }
 
@@ -80,93 +82,36 @@ const getServerById = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .limit(10);
 
-    // Mock realistic simulated running processes and system services for details view
-    const runningServices = [
-      { name: 'nginx.service', status: 'active (running)', pid: 1042, memory: '42.1 MB', cpu: '0.8%', uptime: '14d 6h' },
-      { name: 'docker.service', status: 'active (running)', pid: 1488, memory: '1.2 GB', cpu: '4.2%', uptime: '14d 6h' },
-      { name: 'postgresql.service', status: 'active (running)', pid: 2190, memory: '4.8 GB', cpu: '11.5%', uptime: '14d 6h' },
-      { name: 'infra-agent-telemetry', status: 'active (running)', pid: 3412, memory: '34.6 MB', cpu: '0.2%', uptime: '14d 6h' },
-      { name: 'systemd-journald', status: 'active (running)', pid: 489, memory: '68.0 MB', cpu: '0.1%', uptime: '14d 6h' },
-      { name: 'sshd.service', status: 'active (running)', pid: 820, memory: '12.4 MB', cpu: '0.0%', uptime: '14d 6h' },
-    ];
+    // Real inventory insights only (never fabricate running processes, mounts, or SSL domains)
+    const runningServices = (server.allowedServices || []).map((svc) => ({
+      name: svc,
+      status: server.agent?.isLiveAgent ? 'configured' : 'unknown',
+      pid: '—',
+      memory: '—',
+      cpu: '—',
+      uptime: '—',
+    }));
 
-    const diskTotal = server.storage?.diskTotalGb ?? 50;
-    const diskUsed = server.storage?.diskUsedGb ?? 20;
-    const diskPercent = server.metricsSummary?.diskUsage ?? 40;
-    const filesystem = [
-      { filesystem: '/dev/nvme0n1p1', mount: '/', size: `${diskTotal}G`, used: `${diskUsed}G`, avail: `${Math.max(0, diskTotal - diskUsed)}G`, usePercent: `${diskPercent}%` },
-      { filesystem: 'tmpfs', mount: '/run', size: '3.2G', used: '48M', avail: '3.1G', usePercent: '2%' },
-      { filesystem: '/dev/nvme0n1p2', mount: '/var/lib/docker', size: '100G', used: '32G', avail: '68G', usePercent: '32%' },
-      { filesystem: '/dev/nvme1n1', mount: '/data/persistent', size: '500G', used: '194G', avail: '306G', usePercent: '39%' },
-    ];
+    const diskTotal = server.storage?.diskTotalGb;
+    const diskUsed = server.storage?.diskUsedGb;
+    const diskPercent = server.metricsSummary?.diskUsage;
+    const filesystem =
+      diskTotal != null
+        ? [
+            {
+              filesystem: server.storage?.mountPoint?.split(' on ')[0] || '/dev/vda1',
+              mount: server.storage?.mountPoint?.split(' on ')[1] || '/',
+              size: `${diskTotal}G`,
+              used: diskUsed != null ? `${diskUsed}G` : '—',
+              avail: diskUsed != null ? `${Math.max(0, diskTotal - diskUsed)}G` : '—',
+              usePercent: diskPercent != null ? `${diskPercent}%` : '0%',
+            },
+          ]
+        : [];
 
-    const activeProcesses = [
-      { pid: 2190, user: 'postgres', cpu: 11.5, mem: 28.4, command: 'postgres: checkpointer' },
-      { pid: 1488, user: 'root', cpu: 4.2, mem: 8.5, command: 'dockerd --config-file=/etc/docker/daemon.json' },
-      { pid: 3820, user: 'node', cpu: 3.8, mem: 6.2, command: 'node /app/dist/cluster-worker.js' },
-      { pid: 1042, user: 'www-data', cpu: 0.8, mem: 1.1, command: 'nginx: worker process' },
-      { pid: 3412, user: 'infra', cpu: 0.2, mem: 0.4, command: 'infra-agent --daemon --port=9100' },
-    ];
-
-    const pubIp = server.network?.publicIp || server.hostname || '139.59.74.30';
-    const cleanName = (server.name || 'node').toLowerCase().replace(/[^a-z0-9]/g, '-');
-    const defaultSites = [
-      {
-        _id: new mongoose.Types.ObjectId(),
-        domain: `api.${cleanName}.cloud`,
-        serverEngine: server.webServer?.type || 'Nginx',
-        port: 443,
-        ssl: true,
-        sslProvider: "Let's Encrypt (Auto-renewing)",
-        sslExpiry: new Date(Date.now() + 64 * 24 * 3600 * 1000),
-        rootPath: '/var/www/api',
-        proxyPass: 'http://127.0.0.1:5000',
-        phpVersion: 'Node.js 20 LTS',
-        status: 'Active',
-        httpStatus: 200,
-      },
-      {
-        _id: new mongoose.Types.ObjectId(),
-        domain: `app.${cleanName}.cloud`,
-        serverEngine: server.webServer?.type || 'Nginx',
-        port: 443,
-        ssl: true,
-        sslProvider: "Let's Encrypt (Auto-renewing)",
-        sslExpiry: new Date(Date.now() + 45 * 24 * 3600 * 1000),
-        rootPath: '/var/www/frontend/dist',
-        proxyPass: 'None (Static HTML/SPA)',
-        phpVersion: 'Static SPA',
-        status: 'Active',
-        httpStatus: 200,
-      },
-      {
-        _id: new mongoose.Types.ObjectId(),
-        domain: pubIp,
-        serverEngine: server.webServer?.type || 'Nginx',
-        port: 80,
-        ssl: false,
-        sslProvider: 'None',
-        rootPath: '/var/www/html',
-        proxyPass: 'None',
-        phpVersion: 'PHP 8.2-FPM',
-        status: 'Active',
-        httpStatus: 200,
-      },
-    ];
-
-    const websites = server.websites && server.websites.length > 0 ? server.websites : defaultSites;
-    const webServer = server.webServer?.type
-      ? server.webServer
-      : {
-          type: 'Nginx',
-          version: 'nginx/1.24.0 (Ubuntu)',
-          status: 'active (running)',
-          mainPort: 80,
-          sslPort: 443,
-          configPath: '/etc/nginx/nginx.conf',
-          activeConnections: 142,
-          requestsPerSecond: 28.4,
-        };
+    const activeProcesses = [];
+    const websites = Array.isArray(server.websites) ? server.websites : [];
+    const webServer = server.webServer?.type ? server.webServer : null;
 
     res.json({
       success: true,
@@ -218,44 +163,44 @@ const createServer = async (req, res, next) => {
       projectId,
       environmentId,
       name,
-      hostname: hostname || `${name.toLowerCase().replace(/\s+/g, '-')}.infra.local`,
-      provider: provider || 'AWS',
-      region: region || 'us-east-1',
-      instanceType: instanceType || 'c6i.xlarge',
+      hostname: hostname || `${String(name).toLowerCase().replace(/\s+/g, '-')}.local`,
+      provider: provider || 'On-Premise',
+      region: region || 'default',
+      instanceType: instanceType || 'custom',
       serverRole: serverRole || 'Application Node',
-      status: status || 'healthy',
-      os: os || 'Ubuntu 22.04 LTS (GNU/Linux 5.15.0-x86_64)',
+      status: status || 'offline',
+      os: os || 'Ubuntu 24.04 LTS',
       compute: {
-        vcpu: compute?.vcpu || 4,
-        ramGb: compute?.ramGb || 16,
+        vcpu: compute?.vcpu || 2,
+        ramGb: compute?.ramGb || 4,
         arch: compute?.arch || 'x86_64',
       },
       storage: {
-        diskTotalGb: storage?.diskTotalGb || 250,
-        diskUsedGb: storage?.diskUsedGb || 65,
-        mountPoint: storage?.mountPoint || '/dev/nvme0n1p1 on /',
+        diskTotalGb: storage?.diskTotalGb || 50,
+        diskUsedGb: storage?.diskUsedGb || 0,
+        mountPoint: storage?.mountPoint || '/dev/vda1 on /',
       },
       network: {
-        publicIp: network?.publicIp || `198.51.${Math.floor(Math.random() * 200 + 10)}.${Math.floor(Math.random() * 250 + 2)}`,
-        privateIp: network?.privateIp || `10.0.${Math.floor(Math.random() * 20 + 1)}.${Math.floor(Math.random() * 250 + 2)}`,
-        macAddress: network?.macAddress || '02:42:0a:00:0c:54',
-        incomingMbps: network?.incomingMbps || 42.0,
-        outgoingMbps: network?.outgoingMbps || 68.0,
+        publicIp: network?.publicIp || '',
+        privateIp: network?.privateIp || '',
+        macAddress: network?.macAddress || '',
+        incomingMbps: 0,
+        outgoingMbps: 0,
       },
       agent: {
-        version: 'v2.4.1-enterprise',
-        lastHeartbeat: new Date(),
-        status: 'online',
+        version: 'pending',
+        status: 'unreachable',
+        isLiveAgent: false,
         port: 9100,
       },
       metricsSummary: {
-        cpuUsage: Math.floor(Math.random() * 30 + 15),
-        memoryUsage: Math.floor(Math.random() * 35 + 30),
-        diskUsage: Math.floor((storage?.diskUsedGb || 65) / (storage?.diskTotalGb || 250) * 100),
-        uptimeDays: Number((Math.random() * 30 + 1).toFixed(1)),
-        loadAvg: [0.42, 0.38, 0.35],
+        cpuUsage: 0,
+        memoryUsage: 0,
+        diskUsage: 0,
+        uptimeDays: 0,
+        loadAvg: [0, 0, 0],
       },
-      tags: Array.isArray(tags) ? tags : (tags ? tags.split(',').map(t => t.trim()) : ['production', 'web']),
+      tags: Array.isArray(tags) ? tags : (tags ? String(tags).split(',').map((t) => t.trim()).filter(Boolean) : []),
     });
 
     await logAudit({
@@ -297,9 +242,25 @@ const updateServer = async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'Allowed services must be plain service names like nginx or app.service' });
     }
 
-    // Fields owned by the agent, the operation engine, integrations or billing — never set from this form
-    const update = { ...req.body };
-    ['agent', 'operationLock', 'providerRef', 'cost', 'metricsSummary', '_id', 'createdAt', 'updatedAt'].forEach((f) => delete update[f]);
+    const update = pickFields(req.body, [
+      'clientId',
+      'projectId',
+      'environmentId',
+      'name',
+      'hostname',
+      'provider',
+      'region',
+      'instanceType',
+      'serverRole',
+      'status',
+      'os',
+      'compute',
+      'storage',
+      'network',
+      'tags',
+      'allowedServices',
+      'sshConfig',
+    ]);
 
     server = await Server.findByIdAndUpdate(req.params.id, update, {
       new: true,

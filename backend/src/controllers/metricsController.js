@@ -2,11 +2,8 @@ const Server = require('../models/Server');
 const { getServerMetrics: queryPrometheus } = require('../services/prometheusService');
 const { generateTimeSeriesMetrics } = require('../services/metricService');
 
-// Simulated charts are only allowed outside production, and are always labelled as such.
-const simulationAllowed = () =>
-  process.env.METRICS_SIMULATION_FALLBACK
-    ? process.env.METRICS_SIMULATION_FALLBACK === 'true'
-    : process.env.NODE_ENV !== 'production';
+// Simulated charts are strictly opt-in (only when METRICS_SIMULATION_FALLBACK=true).
+const simulationAllowed = () => process.env.METRICS_SIMULATION_FALLBACK === 'true';
 
 // @desc    Get historical time-series metrics for a server
 // @route   GET /api/servers/:id/metrics

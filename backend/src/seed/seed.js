@@ -609,13 +609,11 @@ const autoBootstrap = async () => {
   try {
     const userCount = await User.countDocuments();
     if (userCount === 0) {
-      console.log('[Bootstrap] No users found in database. Initializing default accounts...');
-      if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+      if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD.length >= 12) {
         const salt = await bcrypt.genSalt(10);
-        const email = (process.env.ADMIN_EMAIL || 'admin@example.com').trim().toLowerCase();
-        const password = process.env.ADMIN_PASSWORD || 'Admin@123';
+        const email = process.env.ADMIN_EMAIL.trim().toLowerCase();
         const name = process.env.ADMIN_NAME || 'Platform Admin';
-        const passwordHash = await bcrypt.hash(password, salt);
+        const passwordHash = await bcrypt.hash(process.env.ADMIN_PASSWORD, salt);
         await User.create({
           name,
           email,
@@ -623,10 +621,12 @@ const autoBootstrap = async () => {
           role: 'Platform Admin',
           status: 'active',
         });
-        console.log(`[Bootstrap] Default Platform Admin created: ${email}`);
-      } else {
-        console.log('[Bootstrap] Populating initial demo dataset...');
+        console.log(`[Bootstrap] Initial Platform Admin created: ${email}`);
+      } else if (process.env.AUTO_DEMO_SEED === 'true' && process.env.NODE_ENV !== 'production') {
+        console.log('[Bootstrap] AUTO_DEMO_SEED=true — populating demo dataset...');
         await seedData(true);
+      } else {
+        console.log('[Bootstrap] No users found. Run `npm run create-admin` or register an account to begin.');
       }
     }
   } catch (err) {
