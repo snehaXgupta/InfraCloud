@@ -23,12 +23,16 @@ export const LoginPage = () => {
 
   const searchParams = new URLSearchParams(location.search);
   const initialRegister = searchParams.get('mode') === 'register' || searchParams.get('signup') === 'true';
+  const initialResetToken = searchParams.get('resetToken') || '';
 
   const [isRegisterMode, setIsRegisterMode] = useState(initialRegister);
+  const [authMode, setAuthMode] = useState(initialResetToken ? 'reset' : initialRegister ? 'register' : 'login'); // 'login' | 'register' | 'forgot' | 'reset'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [companyName, setCompanyName] = useState('');
+  const [resetToken, setResetToken] = useState(initialResetToken);
+  const [successMsg, setSuccessMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -36,8 +40,13 @@ export const LoginPage = () => {
 
   React.useEffect(() => {
     const params = new URLSearchParams(location.search);
-    if (params.get('mode') === 'register' || params.get('signup') === 'true') {
+    if (params.get('resetToken')) {
+      setResetToken(params.get('resetToken'));
+      setAuthMode('reset');
+      setIsRegisterMode(false);
+    } else if (params.get('mode') === 'register' || params.get('signup') === 'true') {
       setIsRegisterMode(true);
+      setAuthMode('register');
     }
   }, [location.search]);
 
@@ -74,10 +83,20 @@ export const LoginPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    setSuccessMsg('');
     setIsLoading(true);
 
     try {
-      if (isRegisterMode) {
+      if (authMode === 'forgot') {
+        const res = await api.post('/auth/forgot-password', { email });
+        setSuccessMsg(res.data?.message || 'Check your email for a password reset link.');
+      } else if (authMode === 'reset') {
+        const res = await api.post('/auth/reset-password', { token: resetToken, password });
+        setSuccessMsg(res.data?.message || 'Password updated. Please sign in.');
+        setAuthMode('login');
+        setIsRegisterMode(false);
+        setPassword('');
+      } else if (isRegisterMode || authMode === 'register') {
         const res = await register(name, email, password, companyName);
         if (res?.success) {
           navigate(from, { replace: true });
@@ -147,16 +166,23 @@ export const LoginPage = () => {
             </div>
           )}
 
+          {successMsg && (
+            <div className="mb-5 p-3 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 dark:text-emerald-300 text-xs">
+              {successMsg}
+            </div>
+          )}
+
           {/* Segmented Mode Switcher */}
           <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-[#111111] rounded-lg mb-6 border border-slate-200 dark:border-[#222222]">
             <button
               type="button"
               onClick={() => {
                 setIsRegisterMode(false);
+                setAuthMode('login');
                 setErrorMsg('');
               }}
               className={`py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer ${
-                !isRegisterMode
+                !isRegisterMode && authMode !== 'register'
                   ? 'bg-white dark:bg-[#222222] text-slate-900 dark:text-white shadow-xs font-semibold'
                   : 'text-slate-500 dark:text-[#888888] hover:text-slate-900 dark:hover:text-white'
               }`}
@@ -167,10 +193,11 @@ export const LoginPage = () => {
               type="button"
               onClick={() => {
                 setIsRegisterMode(true);
+                setAuthMode('register');
                 setErrorMsg('');
               }}
               className={`py-1.5 text-xs font-medium rounded-md transition-all cursor-pointer ${
-                isRegisterMode
+                isRegisterMode || authMode === 'register'
                   ? 'bg-white dark:bg-[#222222] text-slate-900 dark:text-white shadow-xs font-semibold'
                   : 'text-slate-500 dark:text-[#888888] hover:text-slate-900 dark:hover:text-white'
               }`}
@@ -199,46 +226,81 @@ export const LoginPage = () => {
               </div>
             )}
 
-            <div>
-              <label className="block text-[11px] font-medium uppercase font-mono tracking-wider text-slate-500 dark:text-[#888888] mb-1">
-                Email Address
-              </label>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 dark:text-[#666] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@company.com"
-                  className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-md pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#555] focus:outline-none focus:border-slate-500 dark:focus:border-white transition-colors"
-                />
+            {authMode !== 'reset' && (
+              <div>
+                <label className="block text-[11px] font-medium uppercase font-mono tracking-wider text-slate-500 dark:text-[#888888] mb-1">
+                  Email Address
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 dark:text-[#666] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-md pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#555] focus:outline-none focus:border-slate-500 dark:focus:border-white transition-colors"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
-            <div>
-              <label className="block text-[11px] font-medium uppercase font-mono tracking-wider text-slate-500 dark:text-[#888888] mb-1">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-slate-400 dark:text-[#666] absolute left-3 top-1/2 -translate-y-1/2" />
+            {authMode === 'reset' && (
+              <div>
+                <label className="block text-[11px] font-medium uppercase font-mono tracking-wider text-slate-500 dark:text-[#888888] mb-1">
+                  Reset Token
+                </label>
                 <input
-                  type={showPassword ? 'text' : 'password'}
+                  type="text"
                   required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-md pl-9 pr-10 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#555] focus:outline-none focus:border-slate-500 dark:focus:border-white transition-colors"
+                  value={resetToken}
+                  onChange={(e) => setResetToken(e.target.value)}
+                  placeholder="Paste reset token"
+                  className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-md px-3 py-2 text-xs font-mono text-slate-900 dark:text-white"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:text-[#666] dark:hover:text-[#aaa]"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
               </div>
-            </div>
+            )}
+
+            {authMode !== 'forgot' && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] font-medium uppercase font-mono tracking-wider text-slate-500 dark:text-[#888888]">
+                    {authMode === 'reset' ? 'New Password' : 'Password'}
+                  </label>
+                  {authMode === 'login' && !isRegisterMode && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthMode('forgot');
+                        setErrorMsg('');
+                        setSuccessMsg('');
+                      }}
+                      className="text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 dark:text-[#666] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="•••••••• (min 8 chars, upper/lower/number)"
+                    className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-md pl-9 pr-10 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#555] focus:outline-none focus:border-slate-500 dark:focus:border-white transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:text-[#666] dark:hover:text-[#aaa]"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {isRegisterMode && (
               <div>
@@ -264,22 +326,31 @@ export const LoginPage = () => {
                 <span className="animate-spin">⏳</span>
               ) : (
                 <>
-                  <span>{isRegisterMode ? 'Register Account' : 'Authenticate & Enter'}</span>
+                  <span>
+                    {authMode === 'forgot'
+                      ? 'Send Reset Link'
+                      : authMode === 'reset'
+                      ? 'Update Password'
+                      : isRegisterMode
+                      ? 'Register Account'
+                      : 'Authenticate & Enter'}
+                  </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </>
               )}
             </button>
           </form>
 
-          {/* Toggle Register/Login */}
+          {/* Toggle Register/Login/Forgot */}
           <div className="mt-5 text-center text-xs text-slate-500 dark:text-[#888888]">
-            {isRegisterMode ? (
+            {authMode === 'forgot' || authMode === 'reset' || isRegisterMode ? (
               <span>
                 Already have an account?{' '}
                 <button
                   type="button"
                   onClick={() => {
                     setIsRegisterMode(false);
+                    setAuthMode('login');
                     setErrorMsg('');
                   }}
                   className="text-slate-900 dark:text-white font-medium hover:underline cursor-pointer"
@@ -294,6 +365,7 @@ export const LoginPage = () => {
                   type="button"
                   onClick={() => {
                     setIsRegisterMode(true);
+                    setAuthMode('register');
                     setErrorMsg('');
                   }}
                   className="text-slate-900 dark:text-white font-medium hover:underline cursor-pointer"
@@ -304,8 +376,8 @@ export const LoginPage = () => {
             )}
           </div>
 
-          {/* Quick Demo Seed Logins */}
-          {(import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true') && (
+          {/* Quick Demo Seed Logins (only when VITE_DEMO_MODE=true) */}
+          {import.meta.env.VITE_DEMO_MODE === 'true' && (
             <div className="mt-6 pt-5 border-t border-slate-100 dark:border-[#1f1f1f]">
               <p className="text-[10px] font-mono text-slate-400 dark:text-[#666] uppercase tracking-wider mb-2.5 text-center">
                 1-Click Demo Logins

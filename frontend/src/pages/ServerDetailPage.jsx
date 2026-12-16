@@ -806,23 +806,31 @@ const ServerDetailContent = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#1f1f1f]">
-                  {server.systemInsights?.filesystem?.map((fs, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-[#111111] transition-colors">
-                      <td className="px-4 py-3 text-slate-900 dark:text-white font-medium">{fs.filesystem}</td>
-                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{fs.mount}</td>
-                      <td className="px-4 py-3">{fs.size}</td>
-                      <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{fs.used}</td>
-                      <td className="px-4 py-3 text-emerald-500 dark:text-emerald-400">{fs.avail}</td>
-                      <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <div className="w-20 bg-slate-100 dark:bg-[#1a1a1a] rounded-full h-1.5 overflow-hidden">
-                            <div className="bg-slate-900 dark:bg-white h-full rounded-full" style={{ width: fs.usePercent }} />
-                          </div>
-                          <span>{fs.usePercent}</span>
-                        </div>
+                  {(server.systemInsights?.filesystem || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-[#888888]">
+                        No disk or filesystem inventory reported yet.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    server.systemInsights.filesystem.map((fs, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-[#111111] transition-colors">
+                        <td className="px-4 py-3 text-slate-900 dark:text-white font-medium">{fs.filesystem}</td>
+                        <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{fs.mount}</td>
+                        <td className="px-4 py-3">{fs.size}</td>
+                        <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{fs.used}</td>
+                        <td className="px-4 py-3 text-emerald-500 dark:text-emerald-400">{fs.avail}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <div className="w-20 bg-slate-100 dark:bg-[#1a1a1a] rounded-full h-1.5 overflow-hidden">
+                              <div className="bg-slate-900 dark:bg-white h-full rounded-full" style={{ width: fs.usePercent }} />
+                            </div>
+                            <span>{fs.usePercent}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -843,20 +851,28 @@ const ServerDetailContent = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#1f1f1f]">
-                  {server.systemInsights?.runningServices?.map((srv, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-[#111111] transition-colors">
-                      <td className="px-4 py-3 text-slate-900 dark:text-white font-medium">{srv.name}</td>
-                      <td className="px-4 py-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#0f291e] text-[#22c55e] border border-[#166534]">
-                          {srv.status}
-                        </span>
+                  {(server.systemInsights?.runningServices || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-[#888888]">
+                        No services configured yet. Add allowed services in Edit Server (e.g. nginx, docker) to monitor and restart them.
                       </td>
-                      <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{srv.pid}</td>
-                      <td className="px-4 py-3">{srv.memory}</td>
-                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{srv.cpu}</td>
-                      <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{srv.uptime}</td>
                     </tr>
-                  ))}
+                  ) : (
+                    server.systemInsights.runningServices.map((srv, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-[#111111] transition-colors">
+                        <td className="px-4 py-3 text-slate-900 dark:text-white font-medium">{srv.name}</td>
+                        <td className="px-4 py-3">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#0f291e] text-[#22c55e] border border-[#166534]">
+                            {srv.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{srv.pid}</td>
+                        <td className="px-4 py-3">{srv.memory}</td>
+                        <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{srv.cpu}</td>
+                        <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{srv.uptime}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -876,15 +892,23 @@ const ServerDetailContent = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#1f1f1f]">
-                  {server.systemInsights?.activeProcesses?.map((proc, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-[#111111] transition-colors">
-                      <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{proc.pid}</td>
-                      <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{proc.user}</td>
-                      <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">{proc.cpu}%</td>
-                      <td className="px-4 py-3 font-bold text-slate-700 dark:text-slate-300">{proc.mem}%</td>
-                      <td className="px-4 py-3 text-slate-900 dark:text-white">{proc.command}</td>
+                  {(server.systemInsights?.activeProcesses || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500 dark:text-[#888888]">
+                        Connect the host agent or open the SSH Web Terminal to inspect live OS processes.
+                      </td>
                     </tr>
-                  ))}
+                  ) : (
+                    server.systemInsights.activeProcesses.map((proc, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50 dark:hover:bg-[#111111] transition-colors">
+                        <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{proc.pid}</td>
+                        <td className="px-4 py-3 text-slate-500 dark:text-[#888888]">{proc.user}</td>
+                        <td className="px-4 py-3 font-bold text-slate-900 dark:text-white">{proc.cpu}%</td>
+                        <td className="px-4 py-3 font-bold text-slate-700 dark:text-slate-300">{proc.mem}%</td>
+                        <td className="px-4 py-3 text-slate-900 dark:text-white">{proc.command}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
