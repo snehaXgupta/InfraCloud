@@ -5,7 +5,7 @@ const { seal } = require('../services/secretBox');
 const { getAdapter, PROVIDERS } = require('../services/providers');
 const { savePlans } = require('../services/planCatalog');
 const costService = require('../services/costService');
-const { clientFilter, canAccessClient } = require('../middleware/scope');
+const { clientFilter, canAccessClient, isGlobal } = require('../middleware/scope');
 const { logAudit } = require('../services/auditService');
 
 const PLAN_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -68,7 +68,8 @@ const listIntegrations = async (req, res, next) => {
 // @route POST /api/integrations  { name, provider, apiKey?, clientId? }
 const createIntegration = async (req, res, next) => {
   try {
-    const { name, provider, apiKey, clientId } = req.body;
+    let { clientId } = req.body;
+    const { name, provider, apiKey } = req.body;
     if (!name || !PROVIDERS.includes(provider)) {
       return res.status(400).json({ success: false, error: `name and provider (${PROVIDERS.join(' / ')}) are required` });
     }
@@ -76,6 +77,17 @@ const createIntegration = async (req, res, next) => {
       return res.status(400).json({ success: false, error: `An API key is required for ${provider}` });
     }
     if (clientId && !mongoose.isValidObjectId(clientId)) return res.status(400).json({ success: false, error: 'Invalid clientId' });
+
+    if (!isGlobal(req.user)) {
+      if (!clientId) {
+        if (!req.user.assignedClients?.length) {
+          return res.status(403).json({ success: false, error: 'No client assigned to your account' });
+        }
+        clientId = req.user.assignedClients[0];
+      } else if (!canAccessClient(req.user, clientId)) {
+        return res.status(403).json({ success: false, error: 'Cannot create integration for another client' });
+      }
+    }
 
     const key = provider === 'Simulated' ? 'simulated' : String(apiKey).trim();
     const integration = await Integration.create({

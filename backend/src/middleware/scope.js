@@ -11,6 +11,7 @@ const Environment = require('../models/Environment');
 const Alert = require('../models/Alert');
 const Operation = require('../models/Operation');
 const StorageBucket = require('../models/StorageBucket');
+const SshKey = require('../models/SshKey');
 
 const GLOBAL_ROLES = ['Platform Admin', 'Auditor'];
 
@@ -86,6 +87,10 @@ const resolvers = {
   space: async (id) => {
     const bucket = await StorageBucket.findById(id).select('clientId').lean();
     return bucket ? { clientId: bucket.clientId } : null;
+  },
+  sshKey: async (id) => {
+    const key = await SshKey.findById(id).select('clientId').lean();
+    return key ? { clientId: key.clientId } : null;
   },
 };
 

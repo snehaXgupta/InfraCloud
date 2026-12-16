@@ -33,7 +33,7 @@ const DEFAULT_ROLE_PERMISSIONS = {
   },
   'Client Admin': {
     servers: true,
-    terminal: false,
+    terminal: true,
     operations: false,
     alerts: true,
     costs: true,

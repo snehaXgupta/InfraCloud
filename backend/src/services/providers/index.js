@@ -6,13 +6,16 @@
  */
 const { open } = require('../secretBox');
 const { createVultrAdapter } = require('./vultr');
+const { createDigitalOceanAdapter } = require('./digitalocean');
 const { createSimulatedAdapter } = require('./simulated');
 
-const PROVIDERS = ['Vultr', 'Simulated'];
+const PROVIDERS = ['DigitalOcean', 'Vultr', 'Simulated'];
 
 /** @param {import('mongoose').Document} integration (with credentials selected) */
 const getAdapter = (integration) => {
   switch (integration.provider) {
+    case 'DigitalOcean':
+      return createDigitalOceanAdapter(open(integration.credentials));
     case 'Vultr':
       return createVultrAdapter(open(integration.credentials));
     case 'Simulated':

@@ -893,24 +893,42 @@ const restartServer = async (req, res, next) => {
       console.warn('[Restart] Could not queue operation job:', opErr.message);
     }
 
-    // 2. If provider is DigitalOcean and has an instance ID / token
-    const doToken = process.env.DO_API_TOKEN || process.env.DIGITALOCEAN_TOKEN;
-    if (server.provider === 'DigitalOcean' && server.providerRef?.instanceId && doToken) {
+    // 2. If linked to a cloud provider integration, dispatch provider reboot API via tenant's encrypted key
+    if (server.providerRef?.integrationId && server.providerRef?.instanceId) {
       try {
-        const doRes = await fetch(`https://api.digitalocean.com/v2/droplets/${encodeURIComponent(server.providerRef.instanceId)}/actions`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${doToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ type: 'reboot' }),
-          signal: AbortSignal.timeout(6000),
-        });
-        if (doRes.ok) {
-          dispatchedVia.push('DigitalOcean API reboot action dispatched');
+        const Integration = require('../models/Integration');
+        const { getAdapter } = require('../services/providers');
+        const integration = await Integration.findById(server.providerRef.integrationId).select('+credentials');
+        if (integration) {
+          const adapter = getAdapter(integration);
+          if (typeof adapter.rebootInstance === 'function') {
+            await adapter.rebootInstance(server.providerRef.instanceId);
+            dispatchedVia.push(`${integration.provider} API reboot action dispatched`);
+          }
         }
-      } catch (doErr) {
-        console.warn('[Restart] DigitalOcean reboot error:', doErr.message);
+      } catch (provErr) {
+        console.warn('[Restart] Provider reboot error:', provErr.message);
+      }
+    } else {
+      // Legacy fallback if server is unlinked and global DO token is configured
+      const doToken = process.env.DO_API_TOKEN || process.env.DIGITALOCEAN_TOKEN;
+      if (server.provider === 'DigitalOcean' && server.providerRef?.instanceId && doToken) {
+        try {
+          const doRes = await fetch(`https://api.digitalocean.com/v2/droplets/${encodeURIComponent(server.providerRef.instanceId)}/actions`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${doToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ type: 'reboot' }),
+            signal: AbortSignal.timeout(6000),
+          });
+          if (doRes.ok) {
+            dispatchedVia.push('DigitalOcean API reboot action dispatched');
+          }
+        } catch (doErr) {
+          console.warn('[Restart] DigitalOcean reboot error:', doErr.message);
+        }
       }
     }
 

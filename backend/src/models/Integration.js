@@ -7,7 +7,7 @@ const mongoose = require('mongoose');
 const integrationSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
-    provider: { type: String, enum: ['Vultr', 'Simulated'], required: true },
+    provider: { type: String, enum: ['DigitalOcean', 'Vultr', 'Simulated'], required: true },
     // Optional tenant ownership: scoped users only see integrations of their clients
     clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'Client' },
     credentials: {

@@ -113,6 +113,12 @@ const serverSchema = new mongoose.Schema(
     },
     // Services an operator may restart on this server (Service Restart operation, §8)
     allowedServices: [{ type: String, trim: true }],
+    // SSH connection profile & linked encrypted SSH key from SshKey vault
+    sshConfig: {
+      sshKeyId: { type: mongoose.Schema.Types.ObjectId, ref: 'SshKey' },
+      username: { type: String, default: 'root', trim: true },
+      port: { type: Number, default: 22, min: 1, max: 65535 },
+    },
     // Web server detection & hosted virtual hosts
     webServer: {
       type: { type: String, enum: ['Nginx', 'Apache', 'Nginx + Apache (Reverse Proxy)', 'Caddy', 'LiteSpeed', 'Node.js', 'None'], default: 'Nginx' },

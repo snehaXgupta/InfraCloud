@@ -2,10 +2,27 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const StorageBucket = require('../models/StorageBucket');
 const Client = require('../models/Client');
-const { seal } = require('../services/secretBox');
+const { seal, open } = require('../services/secretBox');
+const s3Client = require('../services/s3Client');
 const { clientFilter, isGlobal } = require('../middleware/scope');
 const { logAudit } = require('../services/auditService');
 const { JWT_SECRET } = require('../config/env');
+
+const getS3Config = (bucket) => {
+  if (!bucket?.endpoint || !bucket?.credentials?.data) return null;
+  try {
+    const creds = JSON.parse(open(bucket.credentials));
+    if (!creds?.accessKey || !creds?.secretKey) return null;
+    return {
+      creds,
+      endpoint: bucket.endpoint,
+      region: bucket.region || 'us-east-1',
+      bucket: bucket.name,
+    };
+  } catch {
+    return null;
+  }
+};
 
 const MAX_INLINE_BYTES = 256 * 1024; // 256 KB inline payload preview
 
@@ -158,7 +175,29 @@ const getSpaceById = async (req, res, next) => {
     const prefix = req.query.prefix ? String(req.query.prefix) : '';
     const search = req.query.search ? String(req.query.search).toLowerCase() : '';
 
+    const s3 = getS3Config(bucket);
     const data = serializeBucket(bucket, { includeBlobs: true });
+
+    if (s3) {
+      try {
+        const remoteBlobs = await s3Client.listObjects(s3.creds, {
+          endpoint: s3.endpoint,
+          region: s3.region,
+          bucket: s3.bucket,
+          prefix,
+        });
+        data.liveSync = true;
+        data.blobs = remoteBlobs
+          .filter((b) => !search || b.key.toLowerCase().includes(search))
+          .sort((a, b) => new Date(b.lastModified) - new Date(a.lastModified));
+        data.totalObjects = data.blobs.length;
+        data.totalBytes = data.blobs.reduce((sum, b) => sum + (b.sizeBytes || 0), 0);
+        return res.json({ success: true, data });
+      } catch (s3Err) {
+        data.liveSyncError = s3Err.message;
+      }
+    }
+
     data.blobs = (data.blobs || [])
       .filter((b) => (!prefix || b.key.startsWith(prefix)) && (!search || b.key.toLowerCase().includes(search)))
       .sort((a, b) => new Date(b.lastModified) - new Date(a.lastModified));
@@ -276,8 +315,22 @@ const uploadBlob = async (req, res, next) => {
       return res.status(400).json({ success: false, error: `Upload exceeds bucket quota of ${bucket.quotaGb} GB` });
     }
 
-    const etag = crypto.createHash('md5').update(`${cleanKey}:${computedSize}:${Date.now()}`).digest('hex');
+    let etag = crypto.createHash('md5').update(`${cleanKey}:${computedSize}:${Date.now()}`).digest('hex');
     const blobVisibility = visibility && ['private', 'public-read'].includes(visibility) ? visibility : bucket.visibility;
+
+    const s3 = getS3Config(bucket);
+    if (s3) {
+      const uploaded = await s3Client.putObject(s3.creds, {
+        endpoint: s3.endpoint,
+        region: s3.region,
+        bucket: s3.bucket,
+        key: cleanKey,
+        body: rawText,
+        contentType: String(contentType).trim(),
+        acl: blobVisibility,
+      });
+      if (uploaded.etag) etag = uploaded.etag;
+    }
 
     const existingIdx = bucket.blobs.findIndex((b) => b.key === cleanKey);
     const nextBlob = {
@@ -357,12 +410,23 @@ const deleteBlob = async (req, res, next) => {
     }
 
     const key = req.query.key || req.body?.key;
-    const idx = bucket.blobs.findIndex((b) => b.key === key);
-    if (idx < 0) {
-      return res.status(404).json({ success: false, error: 'Blob object not found' });
+    if (!key) return res.status(400).json({ success: false, error: 'Blob key is required' });
+
+    const s3 = getS3Config(bucket);
+    if (s3) {
+      await s3Client.deleteObject(s3.creds, {
+        endpoint: s3.endpoint,
+        region: s3.region,
+        bucket: s3.bucket,
+        key,
+      });
     }
 
-    bucket.blobs.splice(idx, 1);
+    const idx = bucket.blobs.findIndex((b) => b.key === key);
+    if (idx < 0 && !s3) {
+      return res.status(404).json({ success: false, error: 'Blob object not found' });
+    }
+    if (idx >= 0) bucket.blobs.splice(idx, 1);
     await bucket.save();
     await bucket.populate('clientId', 'name tier');
 
@@ -392,11 +456,26 @@ const presignBlob = async (req, res, next) => {
       return res.status(404).json({ success: false, error: 'Space bucket not found' });
     }
     const { key, expiresInSeconds = 3600 } = req.body;
+    const ttl = Math.min(86400 * 7, Math.max(60, Number(expiresInSeconds) || 3600));
+    const s3 = getS3Config(bucket);
+    if (s3 && key) {
+      const url = s3Client.getPresignedUrl(s3.creds, {
+        endpoint: s3.endpoint,
+        region: s3.region,
+        bucket: s3.bucket,
+        key,
+        expiresInSeconds: ttl,
+      });
+      return res.json({
+        success: true,
+        data: { key, expiresAt: new Date(Date.now() + ttl * 1000).toISOString(), url, external: true },
+      });
+    }
+
     const blob = bucket.blobs.find((b) => b.key === key);
     if (!blob) {
       return res.status(404).json({ success: false, error: 'Blob object not found' });
     }
-    const ttl = Math.min(86400 * 7, Math.max(60, Number(expiresInSeconds) || 3600));
     const expires = Math.floor(Date.now() / 1000) + ttl;
     const sig = signBlobAccess(bucket._id.toString(), blob.key, expires);
     const pathUrl = `/api/spaces/${bucket._id}/blobs/download?key=${encodeURIComponent(blob.key)}&expires=${expires}&sig=${sig}`;

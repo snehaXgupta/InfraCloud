@@ -1,10 +1,15 @@
 const { WebSocketServer } = require('ws');
 const { Client } = require('ssh2');
 const jwt = require('jsonwebtoken');
-const { JWT_SECRET, ENABLE_WEB_TERMINAL } = require('../config/env');
+const mongoose = require('mongoose');
+const { JWT_SECRET, ENABLE_WEB_TERMINAL, isProduction } = require('../config/env');
 const Server = require('../models/Server');
 const User = require('../models/User');
+const SshKey = require('../models/SshKey');
+const { open } = require('./secretBox');
 const { logAudit } = require('../services/auditService');
+const { canAccessClient, canAccessServer, isGlobal } = require('../middleware/scope');
+const { getAllRolePermissions, getUserEffectivePermissions } = require('./rolePermissionService');
 
 /**
  * Initialize SSH WebSocket Bridge on the shared HTTP server
@@ -20,60 +25,129 @@ function initSSHBridge(httpServer) {
   wss.on('connection', async (ws, req) => {
     try {
       const url = new URL(req.url, 'http://localhost');
-      const token = url.searchParams.get('token');
-      const serverId = url.searchParams.get('serverId');
-      const customHost = url.searchParams.get('host');
-      const customPort = parseInt(url.searchParams.get('port') || '22', 10);
-      const customUsername = url.searchParams.get('username');
-      const customPassword = url.searchParams.get('password');
-      const customKey = url.searchParams.get('privateKey');
-      const forceEmulate = url.searchParams.get('emulate') === 'true';
 
-      // Interactive shells bypass the operation catalog (discovery doc §8), so the terminal is
-      // off unless explicitly enabled, and then restricted to active Platform Admins.
+      // Interactive shells are disabled unless ENABLE_WEB_TERMINAL=true
       if (!ENABLE_WEB_TERMINAL) {
-        ws.send('\r\n\x1b[33m[Terminal Disabled] The web terminal is disabled on this control plane. Use approved operations instead.\x1b[0m\r\n');
+        ws.send('\r\n\x1b[33m[Terminal Disabled] Set ENABLE_WEB_TERMINAL=true on the control plane to enable Web SSH.\x1b[0m\r\n');
         return ws.close(4003, 'Terminal disabled');
       }
 
-      // 1. Verify JWT Authentication
-      let user = null;
-      try {
-        const decoded = jwt.verify(token || '', JWT_SECRET);
-        user = await User.findById(decoded.id).select('name email role status');
-      } catch (err) {
-        user = null;
-      }
-      if (!user || user.status !== 'active' || user.role !== 'Platform Admin') {
-        ws.send('\r\n\x1b[31m[Authorization Error] Web terminal requires an active Platform Admin session.\x1b[0m\r\n');
+      // Wait for initial { type: 'auth', ... } packet or use query params (legacy clients)
+      const qToken = url.searchParams.get('token');
+      const authParams = await new Promise((resolve) => {
+        if (qToken) {
+          return resolve({
+            token: qToken,
+            serverId: url.searchParams.get('serverId'),
+            host: url.searchParams.get('host'),
+            port: url.searchParams.get('port'),
+            username: url.searchParams.get('username'),
+            password: url.searchParams.get('password'),
+            privateKey: url.searchParams.get('privateKey'),
+            passphrase: url.searchParams.get('passphrase'),
+            sshKeyId: url.searchParams.get('sshKeyId'),
+            emulate: url.searchParams.get('emulate') === 'true',
+          });
+        }
+        const timer = setTimeout(() => resolve(null), 5000);
+        ws.once('message', (firstMsg) => {
+          clearTimeout(timer);
+          try {
+            const parsed = JSON.parse(firstMsg.toString());
+            if (parsed?.type === 'auth') return resolve(parsed);
+          } catch {}
+          resolve(null);
+        });
+      });
+
+      if (!authParams?.token) {
+        ws.send('\r\n\x1b[31m[Authorization Error] Authentication handshake timed out or missing token.\x1b[0m\r\n');
         return ws.close(4001, 'Unauthorized');
       }
 
-      // 2. Fetch target server record if serverId is provided
+      const {
+        token,
+        serverId,
+        host: customHost,
+        port: customPortRaw,
+        username: customUsername,
+        password: customPassword,
+        privateKey: customKey,
+        passphrase: customPassphrase,
+        sshKeyId: customSshKeyId,
+        emulate: forceEmulate,
+      } = authParams;
+
+      // 1. Verify JWT & effective terminal permission
+      let user = null;
+      try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        user = await User.findById(decoded.id).select('name email role status assignedClients assignedServers customPermissions');
+      } catch {
+        user = null;
+      }
+      if (!user || user.status !== 'active') {
+        ws.send('\r\n\x1b[31m[Authorization Error] Invalid or inactive user session.\x1b[0m\r\n');
+        return ws.close(4001, 'Unauthorized');
+      }
+
+      const roleMatrix = await getAllRolePermissions();
+      const effectivePermissions = getUserEffectivePermissions(user, roleMatrix);
+      if (!effectivePermissions.terminal && user.role !== 'Platform Admin') {
+        ws.send('\r\n\x1b[31m[Authorization Error] Your role does not have Web Terminal permission.\x1b[0m\r\n');
+        return ws.close(4001, 'Unauthorized');
+      }
+
+      // 2. Fetch & scope-check target server
       let serverNode = null;
       if (serverId) {
-        try {
-          serverNode = await Server.findById(serverId);
-        } catch (err) {
-          // Soft ignore
+        if (!mongoose.isValidObjectId(serverId)) {
+          ws.send('\r\n\x1b[31m[Scope Error] Invalid server identifier.\x1b[0m\r\n');
+          return ws.close(4004, 'Server not found');
+        }
+        serverNode = await Server.findById(serverId);
+        if (!serverNode || !canAccessServer(user, serverNode)) {
+          ws.send('\r\n\x1b[31m[Scope Error] Server not found or outside your access scope.\x1b[0m\r\n');
+          return ws.close(4004, 'Server not found');
+        }
+      } else if (!isGlobal(user) && user.role !== 'DevOps / Infrastructure') {
+        ws.send('\r\n\x1b[31m[Scope Error] Select a server in your workspace to open a terminal.\x1b[0m\r\n');
+        return ws.close(4001, 'Server required');
+      }
+
+      // 3. Resolve SSH key from vault (explicit sshKeyId or server's linked sshConfig.sshKeyId)
+      let vaultKeyCreds = null;
+      let vaultKeyMeta = null;
+      const targetKeyId = customSshKeyId || serverNode?.sshConfig?.sshKeyId;
+      if (targetKeyId && mongoose.isValidObjectId(targetKeyId)) {
+        const keyDoc = await SshKey.findById(targetKeyId);
+        if (keyDoc && canAccessClient(user, keyDoc.clientId)) {
+          try {
+            vaultKeyCreds = JSON.parse(open(keyDoc.credentials));
+            vaultKeyMeta = keyDoc;
+          } catch {
+            ws.send('\r\n\x1b[31m[SSH Key Error] Failed to decrypt stored SSH key.\x1b[0m\r\n');
+            return ws.close(4002, 'Key decryption failed');
+          }
         }
       }
 
       const host = customHost || serverNode?.network?.publicIp || serverNode?.hostname || '127.0.0.1';
-      const port = customPort || 22;
-      const username = customUsername || 'root';
-      const password = customPassword || serverNode?.accessCredentials?.sshPassword || null;
-      const privateKey = customKey || serverNode?.accessCredentials?.sshPrivateKey || null;
+      const port = parseInt(customPortRaw || serverNode?.sshConfig?.port || vaultKeyMeta?.port || '22', 10) || 22;
+      const username = customUsername || serverNode?.sshConfig?.username || vaultKeyMeta?.username || 'root';
+      const password = customPassword || null;
+      const privateKey = customKey || vaultKeyCreds?.privateKey || null;
+      const passphrase = customPassphrase || vaultKeyCreds?.passphrase || undefined;
 
-      ws.send(`\x1b[36mConnecting to ${username}@${host}:${port}...\x1b[0m\r\n`);
+      ws.send(`\x1b[36mConnecting to ${username}@${host}:${port}${vaultKeyMeta ? ` (key: ${vaultKeyMeta.name})` : customKey ? ' (custom SSH key)' : ''}...\x1b[0m\r\n`);
 
-      // 3. If emulation forced or no credentials on dummy IP, run interactive Linux shell emulator
-      if (forceEmulate || (host.startsWith('142.93.') && !password && !privateKey)) {
+      // 4. Optional sandbox emulation (dev/demo only when explicitly requested)
+      if (!isProduction && (forceEmulate || (host.startsWith('142.93.') && !password && !privateKey))) {
         startEmulatedShell(ws, { host, username, serverNode, user });
         return;
       }
 
-      // 4. Connect via Real SSH (ssh2)
+      // 5. Connect via Real SSH (ssh2)
       const sshClient = new Client();
       let stream = null;
 
@@ -82,12 +156,14 @@ function initSSHBridge(httpServer) {
 
         if (user && serverNode) {
           logAudit({
-            userId: user.id || user._id,
+            req,
+            user,
+            clientId: serverNode.clientId,
             action: 'SSH_TERMINAL_SESSION_OPENED',
-            targetType: 'Server',
-            targetId: serverNode._id,
-            metadata: { host, username, port },
-            ipAddress: req.socket.remoteAddress,
+            resourceType: 'Server',
+            resourceId: serverNode._id,
+            resourceName: serverNode.name,
+            details: { host, username, port, authMethod: privateKey ? 'ssh_key' : 'password', sshKeyName: vaultKeyMeta?.name },
           });
         }
 
@@ -115,15 +191,14 @@ function initSSHBridge(httpServer) {
 
       sshClient.on('error', (err) => {
         ws.send(`\r\n\x1b[31m[SSH Connection Failed] ${err.message}\x1b[0m\r\n`);
-        ws.send(`\x1b[90mTip: Falling back to Interactive Emulation Mode for testing...\x1b[0m\r\n\r\n`);
-        startEmulatedShell(ws, { host, username, serverNode, user });
+        ws.send(`\x1b[90mCheck that port ${port} is reachable, username '${username}' is valid, and the SSH public key is installed in ~/.ssh/authorized_keys.\x1b[0m\r\n`);
+        ws.close(4002, 'SSH connection failed');
       });
 
       // Handle messages from browser xterm.js
       ws.on('message', (msg) => {
         try {
           const str = msg.toString();
-          // Check if message is a JSON control event (e.g. resize)
           if (str.startsWith('{') && str.endsWith('}')) {
             const parsed = JSON.parse(str);
             if (parsed.type === 'resize' && stream) {
@@ -134,7 +209,7 @@ function initSSHBridge(httpServer) {
           if (stream) {
             stream.write(str);
           }
-        } catch (e) {
+        } catch {
           if (stream) stream.write(msg);
         }
       });
@@ -147,15 +222,16 @@ function initSSHBridge(httpServer) {
         host,
         port,
         username,
-        readyTimeout: 7000,
+        readyTimeout: 10000,
       };
 
       if (privateKey) {
         connectConfig.privateKey = privateKey;
+        if (passphrase) connectConfig.passphrase = passphrase;
       } else if (password) {
         connectConfig.password = password;
       } else {
-        ws.send('\x1b[31m[SSH] No credentials configured for this server.\x1b[0m\r\n');
+        ws.send('\x1b[31m[SSH] No SSH key or password configured for this server. Attach an SSH key under SSH Keys or enter one in Connection Settings.\x1b[0m\r\n');
         return ws.close(4002, 'No credentials');
       }
 

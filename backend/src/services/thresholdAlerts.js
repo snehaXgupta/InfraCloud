@@ -31,6 +31,7 @@ const severityFor = (rule, value) =>
 
 const notify = (server, alert, recovered = false) =>
   sendAlertEmail({
+    clientId: server.clientId,
     serverName: server.name,
     ip: server.network?.publicIp,
     severity: recovered ? 'Info' : alert.severity,

@@ -1,5 +1,6 @@
 const nodemailer = require('nodemailer');
 const { getEmailMute } = require('./notificationSettings');
+const Client = require('../models/Client');
 
 let cachedTransporter = null;
 let lastTransporterKey = null;
@@ -55,6 +56,7 @@ const getTransporter = () => {
  * Send rich HTML alert email for infrastructure threshold breaches
  */
 const sendAlertEmail = async ({
+  clientId,
   serverName,
   ip,
   severity = 'Critical',
@@ -165,7 +167,15 @@ const sendAlertEmail = async ({
     </html>
   `;
 
-  const recipient = process.env.ALERT_RECIPIENT_EMAIL || process.env.SMTP_USER;
+  let recipient = process.env.ALERT_RECIPIENT_EMAIL || process.env.SMTP_USER;
+  if (clientId) {
+    try {
+      const client = await Client.findById(clientId).select('contactEmail').lean();
+      if (client?.contactEmail && client.contactEmail.includes('@')) {
+        recipient = client.contactEmail;
+      }
+    } catch {}
+  }
 
   try {
     const info = await transporter.sendMail({
