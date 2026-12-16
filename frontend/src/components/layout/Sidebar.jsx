@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Server,
   Database,
+  Building2,
   Users,
   FolderGit2,
   Workflow,
@@ -28,16 +29,17 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
   const DEVOPS = 'DevOps / Infrastructure';
   const navigation = [
     { name: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
-    { name: 'Spaces', to: '/clients', icon: Database, module: 'servers' },
+    { name: 'Clients', to: '/clients', icon: Building2, module: 'servers' },
     { name: 'Droplets', to: '/servers', icon: Server, module: 'servers' },
+    { name: 'Spaces', to: '/spaces', icon: Database, module: 'servers' },
     { name: 'Projects', to: '/projects', icon: FolderGit2, module: 'servers' },
-    { name: 'Users', to: '/users', icon: Users, roles: [ADMIN], module: 'users' },
+    { name: 'Users', to: '/users', icon: Users, roles: [ADMIN, 'Client Admin'], module: 'users' },
     { name: 'Operations', to: '/operations', icon: Workflow, roles: [ADMIN, DEVOPS, 'Project Admin', 'Client Admin', 'Auditor'], module: 'operations' },
     { name: 'Replication', to: '/replication', icon: GitBranch, module: 'operations' },
     { name: 'Resize Requests', to: '/resize-requests', icon: Sliders, module: 'operations' },
     { name: 'Costs', to: '/costs', icon: DollarSign, module: 'costs' },
     { name: 'Integrations', to: '/integrations', icon: Plug, roles: [ADMIN, DEVOPS], module: 'settings' },
-    { name: 'Audit Logs', to: '/audit-logs', icon: FileSpreadsheet, roles: [ADMIN, 'Auditor'], module: 'auditLogs' },
+    { name: 'Audit Logs', to: '/audit-logs', icon: FileSpreadsheet, roles: [ADMIN, 'Auditor', 'Client Admin'], module: 'auditLogs' },
     {
       name: 'Alerts',
       to: '/alerts',
@@ -63,10 +65,10 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-bold tracking-tight text-slate-900 dark:text-white font-sans">
-            SPACES PANEL
+            INFRACLOUD
           </span>
           <span className="px-1.5 py-0.2 text-[9px] font-mono rounded border border-slate-300 dark:border-[#333] text-slate-500 dark:text-[#888] bg-slate-100 dark:bg-[#111]">
-            PRO
+            SAAS
           </span>
         </div>
       </div>

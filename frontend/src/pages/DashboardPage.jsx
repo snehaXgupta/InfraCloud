@@ -179,13 +179,13 @@ export const DashboardPage = () => {
           </div>
         </div>
 
-        {/* Card 2: Spaces / Servers / Droplets */}
+        {/* Card 2: Droplets / Servers */}
         <div
           onClick={() => navigate('/servers')}
           className="p-5 rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] hover:border-slate-300 dark:hover:border-[#333333] transition-colors cursor-pointer flex flex-col justify-between shadow-sm"
         >
           <div className="flex items-center justify-between text-slate-500 dark:text-[#888888] text-xs font-medium">
-            <span>Spaces</span>
+            <span>Droplets</span>
             <Server className="w-4 h-4 text-slate-400 dark:text-[#666]" />
           </div>
           <div className="mt-3">
@@ -234,13 +234,13 @@ export const DashboardPage = () => {
         </div>
       </div>
 
-      {/* Main Two-Column Content: Spaces/Servers Overview (Left) + Activity Stream (Right) */}
+      {/* Main Two-Column Content: Droplets Overview (Left) + Activity Stream (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left Section (8 cols on large screens): Spaces / Servers */}
+        {/* Left Section (8 cols on large screens): Droplets / Servers */}
         <div className="lg:col-span-8 rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] p-6 flex flex-col justify-between shadow-sm">
           <div>
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-[#1f1f1f]">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Spaces</h2>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Droplets</h2>
               <Link
                 to="/servers"
                 className="text-xs text-slate-500 dark:text-[#888888] hover:text-slate-900 dark:hover:text-white font-medium flex items-center gap-1 transition-colors"
@@ -253,12 +253,12 @@ export const DashboardPage = () => {
             {servers.length === 0 ? (
               <div className="py-20 flex flex-col items-center justify-center text-center">
                 <p className="text-xs text-slate-500 dark:text-[#888]">
-                  No Spaces configured yet.{' '}
+                  No Droplets configured yet.{' '}
                   <button
                     onClick={() => setIsAddServerOpen(true)}
                     className="text-slate-900 dark:text-white hover:underline font-medium inline-flex items-center gap-1 ml-1 cursor-pointer"
                   >
-                    Add your first Space &rarr;
+                    Add your first Droplet &rarr;
                   </button>
                 </p>
               </div>

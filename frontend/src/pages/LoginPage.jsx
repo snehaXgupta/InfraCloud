@@ -28,7 +28,7 @@ export const LoginPage = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [role, setRole] = useState('DevOps / Infrastructure');
+  const [companyName, setCompanyName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -78,7 +78,7 @@ export const LoginPage = () => {
 
     try {
       if (isRegisterMode) {
-        const res = await register(name, email, password, role);
+        const res = await register(name, email, password, companyName);
         if (res?.success) {
           navigate(from, { replace: true });
         } else {
@@ -117,7 +117,7 @@ export const LoginPage = () => {
             </svg>
           </div>
           <span className="text-xl font-bold tracking-tight text-slate-900 dark:text-white font-sans">
-            SPACES PANEL
+            InfraCloud
           </span>
         </Link>
         <h2 className="mt-4 text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
@@ -243,20 +243,15 @@ export const LoginPage = () => {
             {isRegisterMode && (
               <div>
                 <label className="block text-[11px] font-medium uppercase font-mono tracking-wider text-slate-500 dark:text-[#888888] mb-1">
-                  Initial Role
+                  Client / Workspace Name
                 </label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                  className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-md px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-slate-500 dark:focus:border-white"
-                >
-                  <option value="Platform Admin">Platform Admin</option>
-                  <option value="DevOps / Infrastructure">DevOps / Infrastructure</option>
-                  <option value="Project Admin">Project Admin</option>
-                  <option value="Client Admin">Client Admin</option>
-                  <option value="Client Viewer">Client Viewer</option>
-                  <option value="Auditor">Auditor</option>
-                </select>
+                <input
+                  type="text"
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  placeholder="Acme Cloud Corp (creates an isolated workspace)"
+                  className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-md px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#555] focus:outline-none focus:border-slate-500 dark:focus:border-white transition-colors"
+                />
               </div>
             )}
 

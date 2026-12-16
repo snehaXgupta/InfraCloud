@@ -12,6 +12,7 @@ import {
   Check,
   RotateCcw,
   Sliders,
+  Server,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Button } from '../components/common/Button';
@@ -20,6 +21,7 @@ import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { Modal } from '../components/common/Modal';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
 
 export const MODULES_DEFINITION = [
   { key: 'servers', label: 'Droplets / Servers', short: 'Servers', desc: 'Node telemetry, specs & state' },
@@ -120,36 +122,112 @@ const ToggleSwitch = ({ checked, onChange, disabled }) => (
   </button>
 );
 
-const ClientScopePicker = ({ role, clients, value = [], onChange }) => {
+const ClientScopePicker = ({ role, clients, servers = [], value = [], serverValue = [], onChange, onServerChange }) => {
   if (GLOBAL_ROLES.includes(role)) {
-    return <p className="text-[11px] text-slate-400">This role can see every client.</p>;
+    return <p className="text-[11px] text-slate-400">This role can see every client and server.</p>;
   }
-  const selected = new Set(value.map(String));
-  const toggle = (id) => {
-    const next = new Set(selected);
+  const selectedClients = new Set(value.map(String));
+  const selectedServers = new Set(serverValue.map(String));
+
+  const toggleClient = (id) => {
+    const next = new Set(selectedClients);
     next.has(id) ? next.delete(id) : next.add(id);
-    onChange([...next]);
+    const nextArr = [...next];
+    onChange(nextArr);
+    if (onServerChange) {
+      // Remove any selected servers whose client was unchecked
+      const validServerIds = serverValue.filter((sid) => {
+        const srv = servers.find((s) => String(s._id) === String(sid));
+        return srv && next.has(String(srv.clientId?._id || srv.clientId));
+      });
+      if (validServerIds.length !== serverValue.length) onServerChange(validServerIds);
+    }
   };
+
+  const toggleServer = (id) => {
+    if (!onServerChange) return;
+    const next = new Set(selectedServers);
+    next.has(id) ? next.delete(id) : next.add(id);
+    onServerChange([...next]);
+  };
+
+  const candidateServers = servers.filter((s) =>
+    selectedClients.has(String(s.clientId?._id || s.clientId))
+  );
+
   return (
-    <div className="space-y-1.5">
-      {clients.length === 0 && <p className="text-[11px] text-slate-500">No clients yet.</p>}
-      {clients.map((c) => (
-        <label key={c._id} className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-          <input type="checkbox" checked={selected.has(String(c._id))} onChange={() => toggle(String(c._id))} />
-          {c.name}
-        </label>
-      ))}
-      {selected.size === 0 && (
-        <p className="text-[11px] text-amber-400">No clients selected: this user will not see any servers.</p>
+    <div className="space-y-3">
+      <div className="space-y-1.5 p-2.5 rounded-lg bg-slate-50 dark:bg-[#090909] border border-slate-200 dark:border-[#1e1e1e]">
+        <div className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#888]">
+          1. Accessible Clients (Multi-Select)
+        </div>
+        {clients.length === 0 && <p className="text-[11px] text-slate-500">No clients yet.</p>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          {clients.map((c) => (
+            <label key={c._id} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input type="checkbox" checked={selectedClients.has(String(c._id))} onChange={() => toggleClient(String(c._id))} />
+              <span className="truncate">{c.name}</span>
+            </label>
+          ))}
+        </div>
+        {selectedClients.size === 0 && (
+          <p className="text-[11px] text-amber-500">No clients selected: this user will not see any servers.</p>
+        )}
+      </div>
+
+      {selectedClients.size > 0 && (
+        <div className="space-y-1.5 p-2.5 rounded-lg bg-slate-50 dark:bg-[#090909] border border-slate-200 dark:border-[#1e1e1e]">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#888] flex items-center gap-1.5">
+              <Server className="w-3 h-3" />
+              2. Server Visibility (Optional Restriction)
+            </span>
+            {selectedServers.size > 0 && onServerChange && (
+              <button
+                type="button"
+                onClick={() => onServerChange([])}
+                className="text-[10px] font-mono text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                Allow all ({candidateServers.length})
+              </button>
+            )}
+          </div>
+          {candidateServers.length === 0 ? (
+            <p className="text-[11px] text-slate-500">No servers in the selected client(s) yet.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-32 overflow-y-auto">
+                {candidateServers.map((s) => (
+                  <label key={s._id} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input type="checkbox" checked={selectedServers.has(String(s._id))} onChange={() => toggleServer(String(s._id))} />
+                    <span className="truncate">{s.name}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-[#777]">
+                {selectedServers.size === 0
+                  ? `Unchecked = access to ALL ${candidateServers.length} server(s) in selected clients.`
+                  : `Restricted to ${selectedServers.size} specific server(s) only.`}
+              </p>
+            </>
+          )}
+        </div>
       )}
     </div>
   );
 };
 
 export const UsersPage = () => {
+  const { user: currentUser } = useAuth();
+  const isGlobalAdmin = currentUser?.role === 'Platform Admin';
+  const assignableRoles = isGlobalAdmin
+    ? ROLES_DEFINITION
+    : ROLES_DEFINITION.filter((r) => !GLOBAL_ROLES.includes(r.role));
+
   const [users, setUsers] = useState([]);
   const [roleMatrix, setRoleMatrix] = useState({});
   const [clients, setClients] = useState([]);
+  const [servers, setServers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
@@ -160,6 +238,7 @@ export const UsersPage = () => {
     password: '',
     role: 'Client Viewer',
     assignedClients: [],
+    assignedServers: [],
     customPermissions: { ...DEFAULT_ROLE_PERMS['Client Viewer'] },
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -187,15 +266,21 @@ export const UsersPage = () => {
       .get('/clients')
       .then((res) => setClients(res.data?.data || []))
       .catch(() => setClients([]));
+    api
+      .get('/servers')
+      .then((res) => setServers(res.data?.data || []))
+      .catch(() => setServers([]));
   }, []);
 
-  const clientNames = (u) =>
-    GLOBAL_ROLES.includes(u.role)
-      ? 'All clients'
-      : (u.assignedClients || [])
-          .map((id) => clients.find((c) => String(c._id) === String(id))?.name)
-          .filter(Boolean)
-          .join(', ') || 'None';
+  const clientNames = (u) => {
+    if (GLOBAL_ROLES.includes(u.role)) return 'All clients';
+    const cNames = (u.assignedClients || [])
+      .map((id) => clients.find((c) => String(c._id) === String(id))?.name)
+      .filter(Boolean)
+      .join(', ') || 'None';
+    const srvCount = (u.assignedServers || []).length;
+    return srvCount > 0 ? `${cNames} (${srvCount} server${srvCount > 1 ? 's' : ''})` : cNames;
+  };
 
   const openAddUserModal = () => {
     const role = 'Client Viewer';
@@ -205,7 +290,8 @@ export const UsersPage = () => {
       email: '',
       password: '',
       role,
-      assignedClients: [],
+      assignedClients: isGlobalAdmin ? [] : (currentUser?.assignedClients || []),
+      assignedServers: [],
       customPermissions: { ...defaults },
     });
     setIsAddUserOpen(true);
@@ -293,6 +379,7 @@ export const UsersPage = () => {
         role: editingUser.role,
         status: editingUser.status,
         assignedClients: GLOBAL_ROLES.includes(editingUser.role) ? [] : editingUser.assignedClients || [],
+        assignedServers: GLOBAL_ROLES.includes(editingUser.role) ? [] : editingUser.assignedServers || [],
         customPermissions: editingUser.customPermissions,
       });
       if (res.data?.success) {
@@ -513,7 +600,7 @@ export const UsersPage = () => {
               onChange={(e) => handleAddRoleChange(e.target.value)}
               className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
             >
-              {ROLES_DEFINITION.map((r) => (
+              {assignableRoles.map((r) => (
                 <option key={r.role} value={r.role}>
                   {r.role} ({r.scope})
                 </option>
@@ -522,12 +609,15 @@ export const UsersPage = () => {
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Client Scope</label>
+            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Client &amp; Server Visibility Scope</label>
             <ClientScopePicker
               role={formData.role}
               clients={clients}
+              servers={servers}
               value={formData.assignedClients}
+              serverValue={formData.assignedServers}
               onChange={(assignedClients) => setFormData({ ...formData, assignedClients })}
+              onServerChange={(assignedServers) => setFormData({ ...formData, assignedServers })}
             />
           </div>
 
@@ -617,7 +707,7 @@ export const UsersPage = () => {
                 onChange={(e) => handleEditRoleChange(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
               >
-                {ROLES_DEFINITION.map((r) => (
+                {assignableRoles.map((r) => (
                   <option key={r.role} value={r.role}>
                     {r.role}
                   </option>
@@ -640,12 +730,15 @@ export const UsersPage = () => {
           </div>
 
           <div>
-            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Client Scope</label>
+            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Client &amp; Server Visibility Scope</label>
             <ClientScopePicker
               role={editingUser?.role}
               clients={clients}
+              servers={servers}
               value={editingUser?.assignedClients}
+              serverValue={editingUser?.assignedServers}
               onChange={(assignedClients) => setEditingUser({ ...editingUser, assignedClients })}
+              onServerChange={(assignedServers) => setEditingUser({ ...editingUser, assignedServers })}
             />
           </div>
 
