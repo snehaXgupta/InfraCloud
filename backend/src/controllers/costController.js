@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const Server = require('../models/Server');
 const costService = require('../services/costService');
-const { clientFilter } = require('../middleware/scope');
+const { clientFilter, hasServerRestriction } = require('../middleware/scope');
 const { logAudit } = require('../services/auditService');
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -18,6 +18,9 @@ const getCostSummary = async (req, res, next) => {
     if (!MONTH.test(month)) return res.status(400).json({ success: false, error: 'month must be YYYY-MM' });
 
     const match = { ...clientFilter(req) };
+    if (hasServerRestriction(req.user)) {
+      match.serverId = { $in: req.user.assignedServers };
+    }
     for (const key of ['clientId', 'projectId']) {
       if (!req.query[key]) continue;
       const id = toObjectId(req.query[key]);

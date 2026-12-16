@@ -1,7 +1,8 @@
 /**
- * Tenant scoping (discovery doc §12: Role + Scope + Action).
- * Platform Admin and Auditor see every client; every other role only sees the clients in
- * user.assignedClients. Out-of-scope resources answer 404 so their existence is not revealed.
+ * Tenant & per-server scoping (Role + Scope + Action).
+ * Platform Admin and Auditor see every client and server; every other role only sees the
+ * clients in user.assignedClients, and if user.assignedServers is non-empty, only those
+ * specific servers within their assigned clients. Out-of-scope resources answer 404.
  */
 const mongoose = require('mongoose');
 const Server = require('../models/Server');
@@ -9,6 +10,7 @@ const Project = require('../models/Project');
 const Environment = require('../models/Environment');
 const Alert = require('../models/Alert');
 const Operation = require('../models/Operation');
+const StorageBucket = require('../models/StorageBucket');
 
 const GLOBAL_ROLES = ['Platform Admin', 'Auditor'];
 
@@ -16,25 +18,57 @@ const isGlobal = (user) => GLOBAL_ROLES.includes(user?.role);
 
 const allowedClientIds = (user) => (user?.assignedClients || []).map((id) => id.toString());
 
+const allowedServerIds = (user) => (user?.assignedServers || []).map((id) => id.toString());
+
+const hasServerRestriction = (user) => !isGlobal(user) && allowedServerIds(user).length > 0;
+
 const canAccessClient = (user, clientId) =>
   isGlobal(user) || (clientId != null && allowedClientIds(user).includes(clientId.toString()));
+
+const canAccessServer = (user, server) => {
+  if (isGlobal(user)) return true;
+  if (!server) return false;
+  const clientId = server.clientId?._id || server.clientId;
+  if (!canAccessClient(user, clientId)) return false;
+  if (hasServerRestriction(user)) {
+    const sid = (server._id || server).toString();
+    return allowedServerIds(user).includes(sid);
+  }
+  return true;
+};
 
 /** Mongo filter restricting a query to the caller's clients ({} for global roles). */
 const clientFilter = (req, field = 'clientId') =>
   isGlobal(req.user) ? {} : { [field]: { $in: req.user.assignedClients || [] } };
 
-/** Filter for models that only reference a server (alerts, operations). */
+/** Mongo filter restricting Server queries to the caller's clients AND optional assignedServers. */
+const serverScopeFilter = (req, field = '_id') => {
+  if (isGlobal(req.user)) return {};
+  const filter = { ...clientFilter(req) };
+  if (hasServerRestriction(req.user)) {
+    filter[field] = { $in: req.user.assignedServers };
+  }
+  return filter;
+};
+
+/** Filter for models that only reference a server (alerts, operations, cost snapshots). */
 const serverFilter = async (req, field = 'serverId') => {
   if (isGlobal(req.user)) return {};
-  const ids = await Server.find(clientFilter(req)).distinct('_id');
+  const ids = await Server.find(serverScopeFilter(req, '_id')).distinct('_id');
   return { [field]: { $in: ids } };
 };
 
-// clientId resolvers per resource type
+// Scope resolvers per resource type returning { clientId, serverId? }
 const resolvers = {
-  client: async (id) => id,
-  server: async (id) => (await Server.findById(id).select('clientId').lean())?.clientId,
-  project: async (id) => (await Project.findById(id).select('clientId').lean())?.clientId,
+  client: async (id) => ({ clientId: id }),
+  server: async (id) => {
+    const s = await Server.findById(id).select('clientId').lean();
+    return s ? { clientId: s.clientId, serverId: id } : null;
+  },
+  project: async (id) => {
+    const p = await Project.findById(id).select('clientId').lean();
+    return p ? { clientId: p.clientId } : null;
+  },
   environment: async (id) => {
     const env = await Environment.findById(id).select('projectId').lean();
     return env ? resolvers.project(env.projectId) : null;
@@ -42,11 +76,16 @@ const resolvers = {
   alert: async (id) => {
     const alert = await Alert.findById(id).select('clientId serverId').lean();
     if (!alert) return null;
-    return alert.clientId || resolvers.server(alert.serverId);
+    if (alert.clientId) return { clientId: alert.clientId, serverId: alert.serverId };
+    return alert.serverId ? resolvers.server(alert.serverId) : null;
   },
   operation: async (id) => {
     const op = await Operation.findById(id).select('serverId').lean();
     return op ? resolvers.server(op.serverId) : null;
+  },
+  space: async (id) => {
+    const bucket = await StorageBucket.findById(id).select('clientId').lean();
+    return bucket ? { clientId: bucket.clientId } : null;
   },
 };
 
@@ -63,8 +102,13 @@ const requireScope = (type, pickId = (req) => req.params.id) => async (req, res,
     const id = pickId(req);
     if (!id) return next(); // nothing to check; controller validates required fields
     if (!mongoose.isValidObjectId(id)) return notFound(res);
-    const clientId = await resolvers[type](id);
-    if (!canAccessClient(req.user, clientId)) return notFound(res);
+    const resolved = await resolvers[type](id);
+    if (!resolved || !canAccessClient(req.user, resolved.clientId)) return notFound(res);
+    if (resolved.serverId && hasServerRestriction(req.user)) {
+      if (!allowedServerIds(req.user).includes(resolved.serverId.toString())) {
+        return notFound(res);
+      }
+    }
     next();
   } catch (err) {
     next(err);
@@ -74,8 +118,13 @@ const requireScope = (type, pickId = (req) => req.params.id) => async (req, res,
 module.exports = {
   GLOBAL_ROLES,
   isGlobal,
+  allowedClientIds,
+  allowedServerIds,
+  hasServerRestriction,
   canAccessClient,
+  canAccessServer,
   clientFilter,
+  serverScopeFilter,
   serverFilter,
   requireScope,
 };

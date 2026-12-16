@@ -18,6 +18,11 @@ const auditLogSchema = new mongoose.Schema(
       type: String,
       default: 'System',
     },
+    clientId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Client',
+      index: true,
+    },
     action: {
       type: String,
       required: true,
@@ -25,7 +30,7 @@ const auditLogSchema = new mongoose.Schema(
     },
     resourceType: {
       type: String,
-      enum: ['Server', 'Operation', 'Alert', 'Client', 'Project', 'Environment', 'User', 'Auth', 'System'],
+      enum: ['Server', 'Operation', 'Alert', 'Client', 'Project', 'Environment', 'User', 'Auth', 'System', 'Space', 'RBAC'],
       required: true,
     },
     resourceId: {

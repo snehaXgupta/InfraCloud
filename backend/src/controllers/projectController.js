@@ -2,7 +2,7 @@ const Project = require('../models/Project');
 const Environment = require('../models/Environment');
 const Server = require('../models/Server');
 const { logAudit } = require('../services/auditService');
-const { clientFilter } = require('../middleware/scope');
+const { clientFilter, serverScopeFilter } = require('../middleware/scope');
 
 // @desc    Get all projects (optionally filter by clientId)
 // @route   GET /api/projects
@@ -18,10 +18,11 @@ const getProjects = async (req, res, next) => {
       .populate('clientId', 'name tier status')
       .sort({ createdAt: -1 });
 
+    const srvScope = serverScopeFilter(req);
     const projectsWithCounts = await Promise.all(
       projects.map(async (p) => {
         const envCount = await Environment.countDocuments({ projectId: p._id });
-        const serverCount = await Server.countDocuments({ projectId: p._id });
+        const serverCount = await Server.countDocuments({ $and: [{ projectId: p._id }, srvScope] });
         return {
           ...p.toObject(),
           environmentCount: envCount,
@@ -51,7 +52,7 @@ const getProjectById = async (req, res, next) => {
     }
 
     const environments = await Environment.find({ projectId: project._id });
-    const servers = await Server.find({ projectId: project._id }).populate('environmentId', 'name type');
+    const servers = await Server.find({ $and: [{ projectId: project._id }, serverScopeFilter(req)] }).populate('environmentId', 'name type');
 
     res.json({
       success: true,

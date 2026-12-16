@@ -52,6 +52,13 @@ const userSchema = new mongoose.Schema(
         ref: 'Client',
       },
     ],
+    // Optional per-server restriction within assignedClients. Empty = all servers in assignedClients.
+    assignedServers: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Server',
+      },
+    ],
     lastLogin: {
       type: Date,
       default: Date.now,

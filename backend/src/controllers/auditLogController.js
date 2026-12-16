@@ -1,12 +1,13 @@
 const AuditLog = require('../models/AuditLog');
+const { clientFilter } = require('../middleware/scope');
 
-// @desc    Get audit logs
+// @desc    Get audit logs (global for Admin/Auditor; client-scoped for Client Admin)
 // @route   GET /api/audit-logs
 // @access  Private
 const getAuditLogs = async (req, res, next) => {
   try {
     const { resourceType, status, search, limit = 50 } = req.query;
-    const query = {};
+    const query = { ...clientFilter(req) };
 
     if (resourceType && resourceType !== 'all') query.resourceType = resourceType;
     if (status && status !== 'all') query.status = status;

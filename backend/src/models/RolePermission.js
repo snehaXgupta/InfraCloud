@@ -37,8 +37,8 @@ const DEFAULT_ROLE_PERMISSIONS = {
     operations: false,
     alerts: true,
     costs: true,
-    auditLogs: false,
-    users: false,
+    auditLogs: true,
+    users: true,
     settings: false,
   },
   'Client Viewer': {

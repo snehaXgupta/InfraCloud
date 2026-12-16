@@ -6,7 +6,7 @@ const Alert = require('../models/Alert');
 const Operation = require('../models/Operation');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
-const { clientFilter, serverFilter, isGlobal } = require('../middleware/scope');
+const { clientFilter, serverScopeFilter, serverFilter, isGlobal } = require('../middleware/scope');
 
 // @desc    Get complete dashboard summary and infrastructure telemetry
 // @route   GET /api/dashboard/summary
@@ -16,9 +16,12 @@ const getDashboardSummary = async (req, res, next) => {
     // Every count below is limited to the caller's clients; user and audit totals are global-only.
     const global = isGlobal(req.user);
     const byClient = clientFilter(req);
+    const byServerScope = serverScopeFilter(req);
     const byServer = await serverFilter(req);
     const scopedProjectIds = global ? null : await Project.find(byClient).distinct('_id');
     const byProject = global ? {} : { projectId: { $in: scopedProjectIds } };
+    const canSeeAudit = global || req.user?.role === 'Client Admin';
+    const auditScope = global ? {} : byClient;
     const none = Promise.resolve(0);
 
     const [
@@ -39,7 +42,7 @@ const getDashboardSummary = async (req, res, next) => {
       Client.countDocuments(clientFilter(req, '_id')),
       Project.countDocuments(byClient),
       Environment.countDocuments(byProject),
-      Server.find(byClient)
+      Server.find(byServerScope)
         .populate('clientId', 'name')
         .populate('projectId', 'name')
         .populate('environmentId', 'name type'),
@@ -53,8 +56,8 @@ const getDashboardSummary = async (req, res, next) => {
         .populate('requestedBy', 'name')
         .sort({ createdAt: -1 })
         .limit(6),
-      global ? AuditLog.find().sort({ createdAt: -1 }).limit(10) : Promise.resolve([]),
-      global ? AuditLog.countDocuments() : none,
+      canSeeAudit ? AuditLog.find(auditScope).sort({ createdAt: -1 }).limit(10) : Promise.resolve([]),
+      canSeeAudit ? AuditLog.countDocuments(auditScope) : none,
     ]);
 
     // Compute health metrics

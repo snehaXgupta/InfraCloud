@@ -1,24 +1,51 @@
 const User = require('../models/User');
 const Client = require('../models/Client');
+const Server = require('../models/Server');
 const { getAllRolePermissions, getUserEffectivePermissions } = require('../services/rolePermissionService');
+const { logAudit } = require('../services/auditService');
+const { GLOBAL_ROLES, allowedClientIds } = require('../middleware/scope');
+const { ROLES: R } = require('../middleware/auth');
 
 // Validates a list of client ids for scope assignment; returns null if any id is unknown.
 const resolveClientIds = async (ids) => {
   if (ids === undefined) return undefined;
   if (!Array.isArray(ids)) return null;
   const unique = [...new Set(ids.map(String))];
+  if (unique.length === 0) return [];
   const found = await Client.find({ _id: { $in: unique } }).distinct('_id').catch(() => null);
   return found && found.length === unique.length ? found : null;
 };
-const { logAudit } = require('../services/auditService');
 
-// @desc    Get all users with roles and effective permissions
+// Validates a list of server ids and ensures they belong to the user's assignedClients.
+const resolveServerIds = async (ids, clientIds = []) => {
+  if (ids === undefined) return undefined;
+  if (!Array.isArray(ids)) return null;
+  const unique = [...new Set(ids.map(String))];
+  if (unique.length === 0) return [];
+  const query = { _id: { $in: unique } };
+  if (Array.isArray(clientIds) && clientIds.length > 0) {
+    query.clientId = { $in: clientIds };
+  }
+  const found = await Server.find(query).distinct('_id').catch(() => null);
+  return found && found.length === unique.length ? found : null;
+};
+
+const isTenantAdmin = (user) => user?.role === R.CLIENT_ADMIN;
+
+// @desc    Get users with roles and effective permissions (Platform Admin sees all; Client Admin sees own clients)
 // @route   GET /api/users
-// @access  Private
+// @access  Private (Platform Admin, Client Admin)
 const getUsers = async (req, res, next) => {
   try {
     const roleMatrix = await getAllRolePermissions();
-    const users = await User.find().select('-passwordHash').sort({ createdAt: -1 });
+    const filter = isTenantAdmin(req.user)
+      ? {
+          role: { $nin: GLOBAL_ROLES },
+          assignedClients: { $in: req.user.assignedClients || [] },
+        }
+      : {};
+
+    const users = await User.find(filter).select('-passwordHash').sort({ createdAt: -1 });
 
     const enriched = users.map((u) => {
       const obj = u.toObject();
@@ -37,9 +64,9 @@ const getUsers = async (req, res, next) => {
   }
 };
 
-// @desc    Update user role & status
+// @desc    Update user role, status, client scope, and optional per-server scope
 // @route   PUT /api/users/:id/role
-// @access  Private (Platform Admin, DevOps)
+// @access  Private (Platform Admin, Client Admin)
 const updateUserRole = async (req, res, next) => {
   try {
     const { role, status, customPermissions } = req.body;
@@ -49,16 +76,64 @@ const updateUserRole = async (req, res, next) => {
       return res.status(404).json({ success: false, error: 'User not found' });
     }
 
+    const callerClientIds = allowedClientIds(req.user);
+    if (isTenantAdmin(req.user)) {
+      const sharesClient = (user.assignedClients || []).some((id) => callerClientIds.includes(id.toString()));
+      if (GLOBAL_ROLES.includes(user.role) || !sharesClient) {
+        return res.status(404).json({ success: false, error: 'User not found' });
+      }
+      if (role && GLOBAL_ROLES.includes(role)) {
+        return res.status(403).json({ success: false, error: 'Client Admins cannot assign global platform roles' });
+      }
+    }
+
     const assignedClients = await resolveClientIds(req.body.assignedClients);
     if (assignedClients === null) {
       return res.status(400).json({ success: false, error: 'assignedClients must be a list of existing client ids' });
     }
+    if (isTenantAdmin(req.user) && assignedClients) {
+      const outOfScope = assignedClients.some((id) => !callerClientIds.includes(id.toString()));
+      if (outOfScope) {
+        return res.status(403).json({ success: false, error: 'Cannot assign clients outside your workspace scope' });
+      }
+    }
+
+    const nextRole = role || user.role;
+    const nextClients = GLOBAL_ROLES.includes(nextRole)
+      ? []
+      : assignedClients !== undefined
+        ? assignedClients
+        : user.assignedClients;
+
+    const assignedServers = await resolveServerIds(
+      req.body.assignedServers,
+      GLOBAL_ROLES.includes(nextRole) ? [] : nextClients
+    );
+    if (assignedServers === null) {
+      return res.status(400).json({
+        success: false,
+        error: 'assignedServers must be existing server ids belonging to the assigned clients',
+      });
+    }
 
     const previousRole = user.role;
-    const previousClients = user.assignedClients.map(String);
+    const previousClients = (user.assignedClients || []).map(String);
+    const previousServers = (user.assignedServers || []).map(String);
+
     if (role) user.role = role;
     if (status) user.status = status;
-    if (assignedClients) user.assignedClients = assignedClients;
+    if (GLOBAL_ROLES.includes(user.role)) {
+      user.assignedClients = [];
+      user.assignedServers = [];
+    } else {
+      if (assignedClients !== undefined) user.assignedClients = assignedClients;
+      if (assignedServers !== undefined) user.assignedServers = assignedServers;
+      // Drop any stale assignedServers no longer in assignedClients
+      if (assignedClients !== undefined && assignedServers === undefined && user.assignedServers?.length) {
+        const valid = await resolveServerIds(user.assignedServers, user.assignedClients);
+        user.assignedServers = valid || [];
+      }
+    }
     if (customPermissions !== undefined) {
       user.customPermissions = customPermissions;
     }
@@ -71,6 +146,7 @@ const updateUserRole = async (req, res, next) => {
 
     await logAudit({
       req,
+      clientId: user.assignedClients?.[0],
       action: 'USER_ROLE_UPDATED',
       resourceType: 'User',
       resourceId: user._id,
@@ -82,6 +158,8 @@ const updateUserRole = async (req, res, next) => {
         status: user.status,
         previousClients,
         assignedClients: user.assignedClients.map(String),
+        previousServers,
+        assignedServers: (user.assignedServers || []).map(String),
         customPermissions: user.customPermissions,
       },
     });
@@ -98,7 +176,7 @@ const updateUserRole = async (req, res, next) => {
 
 // @desc    Create new user
 // @route   POST /api/users
-// @access  Private
+// @access  Private (Platform Admin, Client Admin)
 const createUser = async (req, res, next) => {
   try {
     const { name, email, password, role, customPermissions } = req.body;
@@ -106,12 +184,40 @@ const createUser = async (req, res, next) => {
     if (!password || password.length < 8) {
       return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
     }
-    const assignedClients = await resolveClientIds(req.body.assignedClients);
+
+    const targetRole = role || 'Client Viewer';
+    const callerClientIds = allowedClientIds(req.user);
+
+    if (isTenantAdmin(req.user) && GLOBAL_ROLES.includes(targetRole)) {
+      return res.status(403).json({ success: false, error: 'Client Admins cannot create global platform users' });
+    }
+
+    let assignedClients = await resolveClientIds(req.body.assignedClients);
     if (assignedClients === null) {
       return res.status(400).json({ success: false, error: 'assignedClients must be a list of existing client ids' });
     }
 
-    const userExists = await User.findOne({ email });
+    if (isTenantAdmin(req.user)) {
+      if (!assignedClients || assignedClients.length === 0) {
+        assignedClients = req.user.assignedClients || [];
+      } else {
+        const outOfScope = assignedClients.some((id) => !callerClientIds.includes(id.toString()));
+        if (outOfScope) {
+          return res.status(403).json({ success: false, error: 'Cannot assign clients outside your workspace scope' });
+        }
+      }
+    }
+
+    const effectiveClients = GLOBAL_ROLES.includes(targetRole) ? [] : (assignedClients || []);
+    const assignedServers = await resolveServerIds(req.body.assignedServers, effectiveClients);
+    if (assignedServers === null) {
+      return res.status(400).json({
+        success: false,
+        error: 'assignedServers must be existing server ids belonging to the assigned clients',
+      });
+    }
+
+    const userExists = await User.findOne({ email: String(email || '').toLowerCase().trim() });
     if (userExists) {
       return res.status(400).json({ success: false, error: 'User with this email already exists' });
     }
@@ -120,8 +226,9 @@ const createUser = async (req, res, next) => {
       name,
       email,
       passwordHash: password,
-      role: role || 'Client Viewer',
-      assignedClients: assignedClients || [],
+      role: targetRole,
+      assignedClients: effectiveClients,
+      assignedServers: GLOBAL_ROLES.includes(targetRole) ? [] : (assignedServers || []),
       customPermissions: customPermissions || {},
     });
 
@@ -131,6 +238,7 @@ const createUser = async (req, res, next) => {
 
     await logAudit({
       req,
+      clientId: effectiveClients[0],
       action: 'USER_CREATED_BY_ADMIN',
       resourceType: 'User',
       resourceId: user._id,
@@ -140,6 +248,7 @@ const createUser = async (req, res, next) => {
         role: user.role,
         email: user.email,
         assignedClients: user.assignedClients.map(String),
+        assignedServers: (user.assignedServers || []).map(String),
         customPermissions: user.customPermissions,
       },
     });
@@ -154,6 +263,7 @@ const createUser = async (req, res, next) => {
         role: user.role,
         status: user.status,
         assignedClients: user.assignedClients,
+        assignedServers: user.assignedServers,
         customPermissions: user.customPermissions,
         effectivePermissions: enriched.effectivePermissions,
       },

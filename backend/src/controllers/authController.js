@@ -2,6 +2,9 @@ const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const { JWT_SECRET } = require('../config/env');
 const User = require('../models/User');
+const Client = require('../models/Client');
+const Project = require('../models/Project');
+const Environment = require('../models/Environment');
 const { logAudit } = require('../services/auditService');
 const { getAllRolePermissions, getUserEffectivePermissions } = require('../services/rolePermissionService');
 
@@ -89,6 +92,8 @@ const login = async (req, res, next) => {
         role: user.role,
         status: user.status,
         avatar: user.avatar,
+        assignedClients: user.assignedClients || [],
+        assignedServers: user.assignedServers || [],
         lastLogin: user.lastLogin,
         customPermissions: user.customPermissions,
         effectivePermissions,
@@ -112,7 +117,10 @@ const register = async (req, res, next) => {
       });
     }
 
-    const { name, email, password, role } = req.body;
+    const { name, email, password, companyName, organizationName } = req.body;
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ success: false, error: 'Please provide your name' });
+    }
     if (!password || password.length < 8) {
       return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
     }
@@ -124,7 +132,7 @@ const register = async (req, res, next) => {
       });
     }
 
-    const userExists = await User.findOne({ email });
+    const userExists = await User.findOne({ email: String(email || '').toLowerCase().trim() });
     if (userExists) {
       return res.status(400).json({
         success: false,
@@ -132,34 +140,55 @@ const register = async (req, res, next) => {
       });
     }
 
-    // Assign requested role if valid, otherwise fallback to 'DevOps / Infrastructure'
-    const validRoles = [
-      'Platform Admin',
-      'DevOps / Infrastructure',
-      'Project Admin',
-      'Client Admin',
-      'Client Viewer',
-      'Auditor',
-      'Billing / Finance',
-    ];
-    const assignedRole = validRoles.includes(role) ? role : 'DevOps / Infrastructure';
+    // SaaS self-registration always provisions an isolated Client workspace and assigns Client Admin.
+    // Global roles (Platform Admin / Auditor) can never be self-assigned during public signup.
+    const rawOrgName = String(companyName || organizationName || `${String(name).trim()}'s Workspace`).trim().slice(0, 80);
+    let clientName = rawOrgName;
+    if (await Client.exists({ name: clientName })) {
+      clientName = `${rawOrgName} (${Date.now().toString(36).slice(-4)})`;
+    }
+
+    const client = await Client.create({
+      name: clientName,
+      description: `Self-service SaaS workspace for ${String(name).trim()}`,
+      status: 'active',
+      contactEmail: String(email).toLowerCase().trim(),
+      tier: 'Startup',
+    });
+
+    const project = await Project.create({
+      clientId: client._id,
+      name: 'Default Project',
+      description: 'Primary cloud infrastructure project',
+      status: 'active',
+      leadDevOps: String(name).trim(),
+    });
+
+    await Environment.create([
+      { projectId: project._id, name: 'Production', type: 'Production', status: 'healthy' },
+      { projectId: project._id, name: 'Staging', type: 'Staging', status: 'healthy' },
+      { projectId: project._id, name: 'Development', type: 'Development', status: 'healthy' },
+    ]);
 
     const user = await User.create({
-      name,
-      email,
+      name: String(name).trim(),
+      email: String(email).toLowerCase().trim(),
       passwordHash: password,
-      role: assignedRole,
+      role: 'Client Admin',
+      assignedClients: [client._id],
+      assignedServers: [],
     });
 
     await logAudit({
       req,
       user,
+      clientId: client._id,
       action: 'AUTH_REGISTER',
       resourceType: 'User',
       resourceId: user._id,
       resourceName: user.name,
       status: 'Success',
-      details: { email: user.email, role: user.role },
+      details: { email: user.email, role: user.role, clientId: client._id, clientName: client.name },
     });
 
     const token = generateToken(user._id);
@@ -176,8 +205,15 @@ const register = async (req, res, next) => {
         email: user.email,
         role: user.role,
         status: user.status,
+        assignedClients: user.assignedClients,
+        assignedServers: user.assignedServers,
         customPermissions: user.customPermissions,
         effectivePermissions,
+      },
+      workspace: {
+        clientId: client._id,
+        clientName: client.name,
+        projectId: project._id,
       },
     });
   } catch (error) {

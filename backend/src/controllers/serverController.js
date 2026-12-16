@@ -6,7 +6,7 @@ const Environment = require('../models/Environment');
 const Alert = require('../models/Alert');
 const Operation = require('../models/Operation');
 const { logAudit } = require('../services/auditService');
-const { clientFilter } = require('../middleware/scope');
+const { clientFilter, serverScopeFilter } = require('../middleware/scope');
 const { rateFor, CURRENCY } = require('../services/costService');
 
 // @desc    Get all servers with optional query filters
@@ -32,7 +32,7 @@ const getServers = async (req, res, next) => {
       ];
     }
 
-    const servers = await Server.find({ $and: [query, clientFilter(req)] })
+    const servers = await Server.find({ $and: [query, serverScopeFilter(req)] })
       .populate('clientId', 'name tier')
       .populate('projectId', 'name')
       .populate('environmentId', 'name type')

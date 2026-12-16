@@ -4,7 +4,7 @@ const { getUsers, updateUserRole, createUser } = require('../controllers/userCon
 const { protect, authorize, ROLES: R } = require('../middleware/auth');
 
 router.use(protect);
-router.use(authorize(R.ADMIN));
+router.use(authorize(R.ADMIN, R.CLIENT_ADMIN));
 
 router.route('/')
   .get(getUsers)

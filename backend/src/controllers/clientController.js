@@ -2,7 +2,7 @@ const Client = require('../models/Client');
 const Project = require('../models/Project');
 const Server = require('../models/Server');
 const { logAudit } = require('../services/auditService');
-const { clientFilter } = require('../middleware/scope');
+const { clientFilter, serverScopeFilter } = require('../middleware/scope');
 
 // @desc    Get all clients
 // @route   GET /api/clients
@@ -10,13 +10,14 @@ const { clientFilter } = require('../middleware/scope');
 const getClients = async (req, res, next) => {
   try {
     const clients = await Client.find(clientFilter(req, '_id')).sort({ createdAt: -1 });
+    const srvScope = serverScopeFilter(req);
 
     // Attach project and server counts
     const clientsWithStats = await Promise.all(
       clients.map(async (client) => {
         const projectCount = await Project.countDocuments({ clientId: client._id });
-        const serverCount = await Server.countDocuments({ clientId: client._id });
-        const healthyServers = await Server.countDocuments({ clientId: client._id, status: 'healthy' });
+        const serverCount = await Server.countDocuments({ $and: [{ clientId: client._id }, srvScope] });
+        const healthyServers = await Server.countDocuments({ $and: [{ clientId: client._id, status: 'healthy' }, srvScope] });
 
         return {
           ...client.toObject(),
@@ -48,7 +49,7 @@ const getClientById = async (req, res, next) => {
     }
 
     const projects = await Project.find({ clientId: client._id }).sort({ createdAt: -1 });
-    const servers = await Server.find({ clientId: client._id })
+    const servers = await Server.find({ $and: [{ clientId: client._id }, serverScopeFilter(req)] })
       .populate('environmentId', 'name type')
       .populate('projectId', 'name');
 

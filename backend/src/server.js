@@ -85,6 +85,7 @@ app.use('/api/settings', require('./routes/settingsRoutes'));
 app.use('/api/integrations', require('./routes/integrationRoutes'));
 app.use('/api/resize-requests', require('./routes/resizeRoutes'));
 app.use('/api/replication', require('./routes/replicationRoutes'));
+app.use('/api/spaces', require('./routes/spaceRoutes'));
 
 // Global 404 handler for unhandled API routes
 app.use((req, res, next) => {

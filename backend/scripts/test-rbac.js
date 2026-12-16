@@ -94,7 +94,11 @@ const wsCloseCode = (url) =>
   check('auditor cannot run operations', (await call(t.auditor, 'POST', '/api/operations', { serverId: nexusServer._id, operationType: 'Health Check' })).status === 403);
   check('devops cannot delete servers', (await call(t.devops, 'DELETE', `/api/servers/${nexusServer._id}`)).status === 403);
   check('devops cannot manage users', (await call(t.devops, 'GET', '/api/users')).status === 403);
-  check('client admin cannot read audit log', (await call(t.clientAdmin, 'GET', '/api/audit-logs')).status === 403);
+  const caAudit = await call(t.clientAdmin, 'GET', '/api/audit-logs');
+  check('client admin can read own-client audit log', caAudit.status === 200 && (caAudit.data?.data || []).every((l) => !l.clientId || String(l.clientId) === String(nexus._id)));
+  check('viewer cannot read audit log', (await call(t.viewer, 'GET', '/api/audit-logs')).status === 403);
+  const caUsers = await call(t.clientAdmin, 'GET', '/api/users');
+  check('client admin lists only own-client users', caUsers.status === 200 && (caUsers.data?.data || []).every((u) => !['Platform Admin', 'Auditor'].includes(u.role)));
   check('auditor can read audit log', (await call(t.auditor, 'GET', '/api/audit-logs')).status === 200);
   check('viewer cannot issue agent tokens', (await call(t.viewer, 'POST', `/api/servers/${nexusServer._id}/agent-token`)).status === 403);
   check('viewer cannot request a resize', (await call(t.viewer, 'POST', `/api/servers/${nexusServer._id}/resize-requests`, { targetPlan: 'x', reason: 'test' })).status === 403);

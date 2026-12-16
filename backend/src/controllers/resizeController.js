@@ -2,7 +2,7 @@ const Server = require('../models/Server');
 const ResizeRequest = require('../models/ResizeRequest');
 const { buildResizePlan, ACTIVE_STATUSES } = require('../services/resizePlanner');
 const { initialSteps } = require('../services/resizeWorker');
-const { clientFilter, canAccessClient, isGlobal } = require('../middleware/scope');
+const { clientFilter, canAccessClient, isGlobal, hasServerRestriction, allowedServerIds } = require('../middleware/scope');
 const { ROLES: R } = require('../middleware/auth');
 const { logAudit } = require('../services/auditService');
 
@@ -106,13 +106,22 @@ const createResizeRequest = async (req, res, next) => {
 const listResizeRequests = async (req, res, next) => {
   try {
     const filter = { ...clientFilter(req) };
+    if (hasServerRestriction(req.user)) {
+      filter.serverId = { $in: req.user.assignedServers };
+    }
     if (req.query.status === 'active') filter.status = { $in: ACTIVE_STATUSES };
     // Active plus anything finished in the last 24 h, so a just-completed resize stays visible
     else if (req.query.status === 'recent') {
       filter.$or = [{ status: { $in: ACTIVE_STATUSES } }, { finishedAt: { $gte: new Date(Date.now() - 86400000) } }];
     }
     else if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
-    if (req.query.serverId) filter.serverId = req.query.serverId;
+    if (req.query.serverId) {
+      if (hasServerRestriction(req.user) && !allowedServerIds(req.user).includes(String(req.query.serverId))) {
+        filter.serverId = { $in: [] };
+      } else {
+        filter.serverId = req.query.serverId;
+      }
+    }
 
     const requests = await populateRequest(ResizeRequest.find(filter).sort({ createdAt: -1 }).limit(200));
     res.json({ success: true, data: requests });
@@ -123,7 +132,9 @@ const listResizeRequests = async (req, res, next) => {
 
 const loadScopedRequest = async (req, res) => {
   const request = await ResizeRequest.findById(req.params.id).catch(() => null);
-  if (!request || !canAccessClient(req.user, request.clientId)) {
+  const serverAllowed =
+    !hasServerRestriction(req.user) || allowedServerIds(req.user).includes(String(request?.serverId));
+  if (!request || !canAccessClient(req.user, request.clientId) || !serverAllowed) {
     res.status(404).json({ success: false, error: 'Resize request not found' });
     return null;
   }

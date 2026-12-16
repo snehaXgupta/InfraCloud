@@ -4,8 +4,8 @@ const { getAuditLogs } = require('../controllers/auditLogController');
 const { protect, authorize, ROLES: R } = require('../middleware/auth');
 
 router.use(protect);
-// Audit entries are not tenant-tagged yet, so only global roles may read them.
-router.use(authorize(R.ADMIN, R.AUDITOR));
+// Global roles see all logs; Client Admins see logs tagged to their own clients.
+router.use(authorize(R.ADMIN, R.AUDITOR, R.CLIENT_ADMIN));
 
 router.get('/', getAuditLogs);
 
