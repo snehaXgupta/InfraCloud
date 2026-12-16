@@ -275,7 +275,7 @@ export const LoginPage = () => {
                         setErrorMsg('');
                         setSuccessMsg('');
                       }}
-                      className="text-[11px] text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                      className="text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:underline cursor-pointer"
                     >
                       Forgot password?
                     </button>
@@ -342,9 +342,9 @@ export const LoginPage = () => {
           </form>
 
           {/* Toggle Register/Login/Forgot */}
-          <div className="mt-5 text-center text-xs text-slate-500 dark:text-[#888888]">
+          <div className="mt-5 text-center text-xs text-slate-500 dark:text-[#888888] space-y-2">
             {authMode === 'forgot' || authMode === 'reset' || isRegisterMode ? (
-              <span>
+              <div>
                 Already have an account?{' '}
                 <button
                   type="button"
@@ -357,22 +357,38 @@ export const LoginPage = () => {
                 >
                   Sign In
                 </button>
-              </span>
+              </div>
             ) : (
-              <span>
-                Need an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsRegisterMode(true);
-                    setAuthMode('register');
-                    setErrorMsg('');
-                  }}
-                  className="text-slate-900 dark:text-white font-medium hover:underline cursor-pointer"
-                >
-                  Create one
-                </button>
-              </span>
+              <>
+                <div>
+                  Need an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRegisterMode(true);
+                      setAuthMode('register');
+                      setErrorMsg('');
+                    }}
+                    className="text-slate-900 dark:text-white font-medium hover:underline cursor-pointer"
+                  >
+                    Create one
+                  </button>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsRegisterMode(false);
+                      setAuthMode('forgot');
+                      setErrorMsg('');
+                      setSuccessMsg('');
+                    }}
+                    className="text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:underline cursor-pointer"
+                  >
+                    Forgot your password? Reset it via email
+                  </button>
+                </div>
+              </>
             )}
           </div>
 
