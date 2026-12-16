@@ -8,7 +8,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import api from '../../services/api';
 
-const REQUESTER_ROLES = ['Platform Admin', 'DevOps / Infrastructure', 'Project Admin'];
+const REQUESTER_ROLES = ['Platform Admin', 'DevOps / Infrastructure', 'Project Admin', 'Client Admin'];
 
 const Stat = ({ label, value, hint }) => (
   <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#050505] border border-slate-200 dark:border-[#1f1f1f]">
