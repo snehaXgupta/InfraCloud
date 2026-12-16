@@ -266,7 +266,8 @@ export const SpacesPage = () => {
         expiresInSeconds: 3600,
       });
       if (res.data?.success) {
-        const fullUrl = `${window.location.origin}${res.data.data.url}`;
+        const rawUrl = res.data.data.url;
+        const fullUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `${window.location.origin}${rawUrl}`;
         if (openDownload) {
           window.open(fullUrl, '_blank', 'noopener,noreferrer');
         } else {

@@ -22,6 +22,7 @@ import { ResizeRequestsPage } from '../pages/ResizeRequestsPage';
 import { IntegrationsPage } from '../pages/IntegrationsPage';
 import { ReplicationPage } from '../pages/ReplicationPage';
 import { SpacesPage } from '../pages/SpacesPage';
+import { SshKeysPage } from '../pages/SshKeysPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { NotFoundPage, UnauthorizedPage } from '../pages/NotFoundPage';
 
@@ -49,6 +50,7 @@ export const AppRoutes = () => {
         <Route path="/servers" element={<ServersPage />} />
         <Route path="/servers/:id" element={<ServerDetailPage />} />
         <Route path="/spaces" element={<SpacesPage />} />
+        <Route path="/ssh-keys" element={<SshKeysPage />} />
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/operations" element={<OperationsPage />} />
         <Route path="/audit-logs" element={<AuditLogsPage />} />

@@ -121,12 +121,12 @@ const LinkModal = ({ integration, onClose }) => {
 export const IntegrationsPage = () => {
   const { user } = useAuth();
   const { success, error: showError } = useToast();
-  const isAdmin = user?.role === 'Platform Admin';
+  const isAdmin = ['Platform Admin', 'Client Admin'].includes(user?.role);
   const [items, setItems] = useState([]);
   const [clients, setClients] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', provider: 'Vultr', apiKey: '', clientId: '' });
+  const [form, setForm] = useState({ name: '', provider: 'DigitalOcean', apiKey: '', clientId: '' });
   const [linking, setLinking] = useState(null);
   const [busy, setBusy] = useState(null);
 
@@ -154,7 +154,7 @@ export const IntegrationsPage = () => {
       if (check.ok) success(`Connected (${check.account})${plansSynced ? ` · ${plansSynced} plan prices synced` : ''}`);
       else showError(`Saved, but the connection failed: ${check.error}`);
       setAddOpen(false);
-      setForm({ name: '', provider: 'Vultr', apiKey: '', clientId: '' });
+      setForm({ name: '', provider: 'DigitalOcean', apiKey: '', clientId: '' });
       load();
     } catch (err) {
       showError(err.response?.data?.error || 'Could not add integration');
@@ -254,13 +254,16 @@ export const IntegrationsPage = () => {
             <label className="block">
               <span className="text-slate-600 dark:text-[#888888]">Provider *</span>
               <select value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })} className={input}>
+                <option value="DigitalOcean">DigitalOcean</option>
                 <option value="Vultr">Vultr</option>
                 <option value="Simulated">Simulated (demo — no real account)</option>
               </select>
             </label>
             {form.provider !== 'Simulated' && (
               <label className="block">
-                <span className="text-slate-600 dark:text-[#888888]">API key * (Vultr → Account → API; restrict it to this panel's IP)</span>
+                <span className="text-slate-600 dark:text-[#888888]">
+                  API key * ({form.provider === 'DigitalOcean' ? 'DigitalOcean → API → Personal Access Token' : 'Vultr → Account → API'})
+                </span>
                 <input
                   required
                   type="password"

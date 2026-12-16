@@ -20,6 +20,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { copyToClipboardSafe } from '../../services/clipboard';
+import api from '../../services/api';
 
 export const WebTerminalConsole = ({ server, height = '500px' }) => {
   const terminalRef = useRef(null);
@@ -38,10 +39,25 @@ export const WebTerminalConsole = ({ server, height = '500px' }) => {
 
   // Connection settings
   const [customHost, setCustomHost] = useState(server?.network?.publicIp || server?.hostname || '127.0.0.1');
-  const [customPort, setCustomPort] = useState('22');
-  const [customUsername, setCustomUsername] = useState('root');
+  const [customPort, setCustomPort] = useState(String(server?.sshConfig?.port || 22));
+  const [customUsername, setCustomUsername] = useState(server?.sshConfig?.username || 'root');
   const [customPassword, setCustomPassword] = useState('');
+  const [selectedSshKeyId, setSelectedSshKeyId] = useState(server?.sshConfig?.sshKeyId || '');
+  const [customPrivateKey, setCustomPrivateKey] = useState('');
+  const [customPassphrase, setCustomPassphrase] = useState('');
+  const [sshKeys, setSshKeys] = useState([]);
   const [connectionMode, setConnectionMode] = useState('auto'); // 'auto' | 'ssh' | 'emulated'
+
+  useEffect(() => {
+    api
+      .get('/ssh-keys')
+      .then((res) => {
+        const list = res.data?.data || [];
+        const srvClient = server?.clientId?._id || server?.clientId;
+        setSshKeys(srvClient ? list.filter((k) => String(k.clientId?._id || k.clientId) === String(srvClient)) : list);
+      })
+      .catch(() => setSshKeys([]));
+  }, [server?._id]);
 
   const quickCommands = [
     { label: 'htop (Resource Monitor)', cmd: 'htop' },
@@ -101,23 +117,29 @@ export const WebTerminalConsole = ({ server, height = '500px' }) => {
     const term = xtermInstance.current;
     term.write('\x1b[36mInitializing WebSocket SSH bridge...\x1b[0m\r\n');
 
-    // Build ws connection URL
+    // Build ws connection URL (secrets are sent in the initial auth message, never in URL query params)
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    // Same origin as the app (Vite proxies /ws in dev)
     const wsUrl = new URL(`${protocol}//${window.location.host}/ws/terminal`);
-
-    if (token) wsUrl.searchParams.set('token', token);
-    if (server?._id) wsUrl.searchParams.set('serverId', server._id);
-    if (customHost) wsUrl.searchParams.set('host', customHost);
-    if (customPort) wsUrl.searchParams.set('port', customPort);
-    if (customUsername) wsUrl.searchParams.set('username', customUsername);
-    if (customPassword) wsUrl.searchParams.set('password', customPassword);
-    if (connectionMode === 'emulated') wsUrl.searchParams.set('emulate', 'true');
 
     const ws = new WebSocket(wsUrl.toString());
     socketRef.current = ws;
 
     ws.onopen = () => {
+      ws.send(
+        JSON.stringify({
+          type: 'auth',
+          token,
+          serverId: server?._id,
+          host: customHost,
+          port: customPort,
+          username: customUsername,
+          password: customPassword || undefined,
+          sshKeyId: selectedSshKeyId || undefined,
+          privateKey: customPrivateKey || undefined,
+          passphrase: customPassphrase || undefined,
+          emulate: connectionMode === 'emulated',
+        })
+      );
       setIsConnected(true);
       setIsConnecting(false);
       // Send initial dimensions
@@ -317,67 +339,102 @@ export const WebTerminalConsole = ({ server, height = '500px' }) => {
 
       {/* 2. Connection Config Drawer (If Open) */}
       {showConfig && (
-        <div className="bg-[#0a0a0a] border-b border-[#1f1f1f] p-3 text-xs font-mono text-slate-300 grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
-          <div>
-            <label className="block text-[10px] uppercase text-slate-400 mb-1">Host / IP</label>
-            <input
-              type="text"
-              value={customHost}
-              onChange={(e) => setCustomHost(e.target.value)}
-              placeholder="127.0.0.1 or IP"
-              className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
-            />
+        <div className="bg-[#0a0a0a] border-b border-[#1f1f1f] p-3 text-xs font-mono text-slate-300 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+            <div>
+              <label className="block text-[10px] uppercase text-slate-400 mb-1">Host / IP</label>
+              <input
+                type="text"
+                value={customHost}
+                onChange={(e) => setCustomHost(e.target.value)}
+                placeholder="127.0.0.1 or IP"
+                className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] uppercase text-slate-400 mb-1">Port</label>
+              <input
+                type="text"
+                value={customPort}
+                onChange={(e) => setCustomPort(e.target.value)}
+                placeholder="22"
+                className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] uppercase text-slate-400 mb-1">User</label>
+              <input
+                type="text"
+                value={customUsername}
+                onChange={(e) => setCustomUsername(e.target.value)}
+                placeholder="root or ubuntu"
+                className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[10px] uppercase text-slate-400 mb-1">Saved SSH Key</label>
+              <select
+                value={selectedSshKeyId}
+                onChange={(e) => setSelectedSshKeyId(e.target.value)}
+                className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
+              >
+                <option value="">— Use server default / custom —</option>
+                {sshKeys.map((k) => (
+                  <option key={k._id} value={k._id}>
+                    {k.name} ({k.algorithm})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  setShowConfig(false);
+                  connectTerminal();
+                }}
+                className="flex-1 px-3 py-1.5 rounded bg-white hover:bg-[#eaeaea] text-black font-semibold text-xs transition-colors cursor-pointer"
+              >
+                Connect
+              </button>
+              <button
+                onClick={() => setShowConfig(false)}
+                className="px-2 py-1.5 rounded bg-[#141414] border border-[#222222] text-slate-400 hover:text-white"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div>
-            <label className="block text-[10px] uppercase text-slate-400 mb-1">Port</label>
-            <input
-              type="text"
-              value={customPort}
-              onChange={(e) => setCustomPort(e.target.value)}
-              placeholder="22"
-              className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[10px] uppercase text-slate-400 mb-1">User</label>
-            <input
-              type="text"
-              value={customUsername}
-              onChange={(e) => setCustomUsername(e.target.value)}
-              placeholder="root or ubuntu"
-              className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[10px] uppercase text-slate-400 mb-1">SSH Password</label>
-            <input
-              type="password"
-              value={customPassword}
-              onChange={(e) => setCustomPassword(e.target.value)}
-              placeholder="Optional password"
-              className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
-            />
-          </div>
-
-          <div className="flex gap-2">
-            <button
-              onClick={() => {
-                setShowConfig(false);
-                connectTerminal();
-              }}
-              className="flex-1 px-3 py-1.5 rounded bg-white hover:bg-[#eaeaea] text-black font-semibold text-xs transition-colors cursor-pointer"
-            >
-              Connect
-            </button>
-            <button
-              onClick={() => setShowConfig(false)}
-              className="px-2 py-1.5 rounded bg-[#141414] border border-[#222222] text-slate-400 hover:text-white"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
+            <div className="md:col-span-2">
+              <label className="block text-[10px] uppercase text-slate-400 mb-1">One-Time Private Key (optional override)</label>
+              <textarea
+                rows={2}
+                value={customPrivateKey}
+                onChange={(e) => setCustomPrivateKey(e.target.value)}
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY----- (not saved)"
+                className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-zinc-400"
+              />
+            </div>
+            <div className="space-y-2">
+              <div>
+                <label className="block text-[10px] uppercase text-slate-400 mb-1">Key Passphrase / Password</label>
+                <input
+                  type="password"
+                  value={customPassphrase || customPassword}
+                  onChange={(e) => {
+                    if (customPrivateKey || selectedSshKeyId) setCustomPassphrase(e.target.value);
+                    else setCustomPassword(e.target.value);
+                  }}
+                  placeholder="Optional passphrase or password"
+                  className="w-full bg-[#050505] border border-[#222222] rounded px-2 py-1 text-slate-200 focus:outline-none focus:border-zinc-400"
+                />
+              </div>
+            </div>
           </div>
         </div>
       )}

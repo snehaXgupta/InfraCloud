@@ -18,6 +18,7 @@ import {
   Sliders,
   Plug,
   GitBranch,
+  KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -32,13 +33,14 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
     { name: 'Clients', to: '/clients', icon: Building2, module: 'servers' },
     { name: 'Droplets', to: '/servers', icon: Server, module: 'servers' },
     { name: 'Spaces', to: '/spaces', icon: Database, module: 'servers' },
+    { name: 'SSH Keys', to: '/ssh-keys', icon: KeyRound, module: 'terminal' },
     { name: 'Projects', to: '/projects', icon: FolderGit2, module: 'servers' },
     { name: 'Users', to: '/users', icon: Users, roles: [ADMIN, 'Client Admin'], module: 'users' },
     { name: 'Operations', to: '/operations', icon: Workflow, roles: [ADMIN, DEVOPS, 'Project Admin', 'Client Admin', 'Auditor'], module: 'operations' },
     { name: 'Replication', to: '/replication', icon: GitBranch, module: 'operations' },
     { name: 'Resize Requests', to: '/resize-requests', icon: Sliders, module: 'operations' },
     { name: 'Costs', to: '/costs', icon: DollarSign, module: 'costs' },
-    { name: 'Integrations', to: '/integrations', icon: Plug, roles: [ADMIN, DEVOPS], module: 'settings' },
+    { name: 'Integrations', to: '/integrations', icon: Plug, roles: [ADMIN, DEVOPS, 'Client Admin'], module: 'settings' },
     { name: 'Audit Logs', to: '/audit-logs', icon: FileSpreadsheet, roles: [ADMIN, 'Auditor', 'Client Admin'], module: 'auditLogs' },
     {
       name: 'Alerts',
