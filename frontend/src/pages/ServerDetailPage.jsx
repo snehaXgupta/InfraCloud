@@ -558,37 +558,29 @@ const ServerDetailContent = () => {
           <div>
             <span className="text-[10px] uppercase font-mono tracking-wider text-slate-500 dark:text-[#888888] block mb-1">Last Sync</span>
             <span className="text-xs font-mono text-slate-700 dark:text-slate-300">
-              {new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })}
+              {server.agent?.lastHeartbeat ? formatAge(server.agent.lastHeartbeat) : 'Never'}
             </span>
           </div>
         </div>
 
-        {/* Stored Root Password Row */}
+        {/* SSH Authentication Profile Row */}
         <div className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-[#050505] border border-slate-200 dark:border-[#1f1f1f] text-xs">
           <div className="flex items-center gap-3">
             <Lock className="w-3.5 h-3.5 text-slate-500 dark:text-[#888888]" />
-            <span className="text-slate-600 dark:text-slate-400 font-medium">Stored root password</span>
-            <span className="font-mono text-slate-900 dark:text-slate-200 tracking-wider">
-              {showPassword ? 'k8s-root-9f82@node' : '••••••••'}
+            <span className="text-slate-600 dark:text-slate-400 font-medium">SSH Access</span>
+            <span className="font-mono text-slate-900 dark:text-slate-200">
+              {server.sshConfig?.sshKeyId
+                ? `Encrypted SSH key linked (${server.sshConfig.username || 'root'}:${server.sshConfig.port || 22})`
+                : 'No stored password or SSH key attached'}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowPassword(!showPassword)}
-              className="p-1 text-slate-400 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
-              title={showPassword ? 'Hide password' : 'Show password'}
-            >
-              {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              onClick={() => copyToClipboard('k8s-root-9f82@node', 'Root Password')}
-              className="p-1 text-slate-400 hover:text-black dark:hover:text-white transition-colors cursor-pointer"
-              title="Copy password"
-            >
-              {copiedField === 'Root Password' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            </button>
-          </div>
+          <Link
+            to="/ssh-keys"
+            className="text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline"
+          >
+            {server.sshConfig?.sshKeyId ? 'Manage SSH Keys' : 'Attach SSH Key'}
+          </Link>
         </div>
       </div>
 
