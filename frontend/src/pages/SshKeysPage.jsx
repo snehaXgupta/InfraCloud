@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   KeyRound,
   Plus,
-  Trash2,
   Copy,
   Link2,
   Server,
@@ -11,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
+import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner, EmptyState } from '../components/common/LoadingSpinner';
@@ -146,7 +146,6 @@ export const SshKeysPage = () => {
   };
 
   const handleDelete = async (key) => {
-    if (!window.confirm(`Delete SSH key '${key.name}'? Any linked servers will stop using it.`)) return;
     try {
       await api.delete(`/ssh-keys/${key._id}`);
       success(`Deleted SSH key '${key.name}'`);
@@ -238,9 +237,14 @@ export const SshKeysPage = () => {
                     <Button size="xs" variant="secondary" onClick={() => openAttachModal(k)} leftIcon={<Link2 className="w-3 h-3" />}>
                       Attach to Server
                     </Button>
-                    <Button size="xs" variant="danger" onClick={() => handleDelete(k)} leftIcon={<Trash2 className="w-3 h-3" />}>
+                    <HoldToDeleteButton
+                      size="xs"
+                      variant="danger"
+                      onConfirm={() => handleDelete(k)}
+                      title={`Hold 5s to delete SSH key '${k.name}'`}
+                    >
                       Delete
-                    </Button>
+                    </HoldToDeleteButton>
                   </>
                 )}
               </div>

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { GitBranch, Plus, RefreshCw, LifeBuoy, Trash2, ArrowRight, AlertTriangle } from 'lucide-react';
+import { GitBranch, Plus, RefreshCw, LifeBuoy, ArrowRight, AlertTriangle } from 'lucide-react';
 import { Button } from '../components/common/Button';
+import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { OperationModal } from '../components/servers/OperationModal';
@@ -73,7 +74,6 @@ export const ReplicationPage = () => {
   };
 
   const remove = async (rel) => {
-    if (!window.confirm(`Stop tracking ${rel.primary?.name} → ${rel.replica?.name}? The servers themselves are not changed.`)) return;
     try {
       await api.delete(`/replication/${rel._id}`);
       load();
@@ -124,9 +124,14 @@ export const ReplicationPage = () => {
                 </>
               )}
               {MANAGERS.includes(user?.role) && (
-                <Button size="xs" variant="outline" onClick={() => remove(rel)} leftIcon={<Trash2 className="w-3 h-3" />}>
+                <HoldToDeleteButton
+                  size="xs"
+                  variant="outline"
+                  onConfirm={() => remove(rel)}
+                  title="Hold 5s to stop tracking replication"
+                >
                   Remove
-                </Button>
+                </HoldToDeleteButton>
               )}
             </div>
           </div>

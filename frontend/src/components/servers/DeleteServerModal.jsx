@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Trash2, AlertTriangle } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
+import { HoldToDeleteButton } from '../common/HoldToDeleteButton';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 
@@ -48,14 +49,15 @@ export const DeleteServerModal = ({ isOpen, server, onClose, onServerDeleted }) 
           <Button variant="outline" onClick={onClose} disabled={isDeleting}>
             Cancel
           </Button>
-          <Button
+          <HoldToDeleteButton
+            size="md"
             variant="danger"
-            onClick={handleDelete}
-            isLoading={isDeleting}
-            leftIcon={<Trash2 className="w-4 h-4" />}
+            onConfirm={handleDelete}
+            disabled={isDeleting}
+            title="Hold 5s to destroy server"
           >
             Destroy Server
-          </Button>
+          </HoldToDeleteButton>
         </div>
       </div>
     </Modal>

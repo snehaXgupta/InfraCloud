@@ -4,7 +4,6 @@ import {
   ExternalLink,
   RotateCw,
   Edit2,
-  Trash2,
   Server as ServerIcon,
   Cpu,
   DollarSign,
@@ -12,6 +11,7 @@ import {
   Layers,
   Sliders,
 } from 'lucide-react';
+import { HoldToDeleteButton } from '../common/HoldToDeleteButton';
 
 export const isServerActive = (server) => {
   if (!server) return false;
@@ -202,15 +202,15 @@ export const DropletCard = ({
               </button>
             )}
 
-            {/* Delete Server */}
+            {/* Delete Server (Hold 5s) */}
             {onDelete && (
-              <button
-                onClick={() => onDelete(server)}
-                title="Delete Droplet"
-                className="p-1.5 rounded-md bg-slate-100 dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#222] hover:bg-rose-50 dark:hover:bg-[#200808] hover:border-rose-300 dark:hover:border-rose-900/60 text-slate-400 dark:text-[#666] hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+              <HoldToDeleteButton
+                size="icon"
+                variant="subtle"
+                iconOnly
+                onConfirm={() => onDelete(server)}
+                title="Hold 5s to delete droplet"
+              />
             )}
           </div>
 

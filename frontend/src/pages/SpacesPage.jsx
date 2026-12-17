@@ -7,7 +7,6 @@ import {
   Globe,
   FileText,
   Upload,
-  Trash2,
   Link2,
   Download,
   ArrowLeft,
@@ -18,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Button } from '../components/common/Button';
+import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner, EmptyState } from '../components/common/LoadingSpinner';
@@ -160,11 +160,6 @@ export const SpacesPage = () => {
 
   const handleDeleteBucket = async (bucket) => {
     const hasObjects = (bucket.totalObjects || 0) > 0;
-    const msg = hasObjects
-      ? `Delete bucket '${bucket.name}' and all ${bucket.totalObjects} blob(s) inside it?`
-      : `Delete empty bucket '${bucket.name}'?`;
-    if (!window.confirm(msg)) return;
-
     try {
       await api.delete(`/spaces/${bucket._id}?force=${hasObjects ? 'true' : 'false'}`);
       success(`Bucket '${bucket.name}' deleted`);
@@ -245,7 +240,7 @@ export const SpacesPage = () => {
   };
 
   const handleDeleteBlob = async (blob) => {
-    if (!selectedBucket || !window.confirm(`Delete blob '${blob.key}'?`)) return;
+    if (!selectedBucket) return;
     try {
       const res = await api.delete(`/spaces/${selectedBucket._id}/blobs?key=${encodeURIComponent(blob.key)}`);
       if (res.data?.success) {
@@ -356,14 +351,14 @@ export const SpacesPage = () => {
                 >
                   Upload Blob
                 </Button>
-                <Button
+                <HoldToDeleteButton
                   variant="danger"
                   size="sm"
-                  onClick={() => handleDeleteBucket(selectedBucket)}
-                  leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+                  onConfirm={() => handleDeleteBucket(selectedBucket)}
+                  title={`Hold 5s to delete bucket '${selectedBucket.name}'`}
                 >
                   Delete Bucket
-                </Button>
+                </HoldToDeleteButton>
               </>
             )}
           </div>
@@ -470,9 +465,13 @@ export const SpacesPage = () => {
                             <Download className="w-3 h-3" />
                           </Button>
                           {canManage && (
-                            <Button size="xs" variant="danger" onClick={() => handleDeleteBlob(blob)} title="Delete blob">
-                              <Trash2 className="w-3 h-3" />
-                            </Button>
+                            <HoldToDeleteButton
+                              size="xs"
+                              variant="danger"
+                              iconOnly
+                              onConfirm={() => handleDeleteBlob(blob)}
+                              title={`Hold 5s to delete blob '${blob.key}'`}
+                            />
                           )}
                         </div>
                       </td>

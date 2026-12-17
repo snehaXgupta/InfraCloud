@@ -12,7 +12,6 @@ import {
 import { DropletCard, isServerActive } from '../components/servers/DropletCard';
 import { AddServerModal } from '../components/servers/AddServerModal';
 import { EditServerModal } from '../components/servers/EditServerModal';
-import { DeleteServerModal } from '../components/servers/DeleteServerModal';
 import { ResizeServerModal } from '../components/servers/ResizeServerModal';
 import { OperationModal } from '../components/servers/OperationModal';
 import { RestartServerModal } from '../components/servers/RestartServerModal';
@@ -31,11 +30,23 @@ export const ServersPage = () => {
   const [viewMode, setViewMode] = useState('grid'); // Default to droplet cards view as requested!
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editTargetServer, setEditTargetServer] = useState(null);
-  const [deleteTargetServer, setDeleteTargetServer] = useState(null);
   const [resizeTargetServer, setResizeTargetServer] = useState(null);
   const [opTargetServer, setOpTargetServer] = useState(null);
   const [restartTargetServer, setRestartTargetServer] = useState(null);
   const { success, error: showError } = useToast();
+
+  const handleDeleteServer = async (srv) => {
+    if (!srv?._id) return;
+    try {
+      const res = await api.delete(`/servers/${srv._id}`);
+      if (res.data?.success) {
+        success(`Droplet '${srv.name}' destroyed successfully`);
+        fetchServers();
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Failed to destroy server');
+    }
+  };
 
   const fetchServers = async (showToast = false) => {
     try {
@@ -189,7 +200,7 @@ export const ServersPage = () => {
               onRestart={(srv) => setRestartTargetServer(srv)}
               onResize={(srv) => setResizeTargetServer(srv)}
               onEdit={(srv) => setEditTargetServer(srv)}
-              onDelete={(srv) => setDeleteTargetServer(srv)}
+              onDelete={handleDeleteServer}
             />
           ))}
         </div>
@@ -313,13 +324,6 @@ export const ServersPage = () => {
         server={editTargetServer}
         onClose={() => setEditTargetServer(null)}
         onServerUpdated={() => fetchServers()}
-      />
-
-      <DeleteServerModal
-        isOpen={!!deleteTargetServer}
-        server={deleteTargetServer}
-        onClose={() => setDeleteTargetServer(null)}
-        onServerDeleted={() => fetchServers()}
       />
 
       <ResizeServerModal

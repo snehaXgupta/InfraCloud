@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Plug, RefreshCw, Link2, Trash2, Plus } from 'lucide-react';
+import { Plug, RefreshCw, Link2, Plus } from 'lucide-react';
 import { Button } from '../components/common/Button';
+import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
@@ -162,7 +163,6 @@ export const IntegrationsPage = () => {
   };
 
   const act = async (i, action) => {
-    if (action === 'delete' && !window.confirm(`Delete "${i.name}"? Its API key is removed and ${i.linkedServers} server(s) are unlinked.`)) return;
     setBusy(`${i._id}:${action}`);
     try {
       if (action === 'test') {
@@ -230,9 +230,14 @@ export const IntegrationsPage = () => {
                     Sync prices
                   </Button>
                 )}
-                <Button size="xs" variant="danger" onClick={() => act(i, 'delete')} leftIcon={<Trash2 className="w-3 h-3" />}>
+                <HoldToDeleteButton
+                  size="xs"
+                  variant="danger"
+                  onConfirm={() => act(i, 'delete')}
+                  title={`Hold 5s to delete "${i.name}"`}
+                >
                   Delete
-                </Button>
+                </HoldToDeleteButton>
               </>
             )}
           </div>
