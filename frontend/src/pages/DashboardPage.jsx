@@ -321,7 +321,13 @@ export const DashboardPage = () => {
       <AddServerModal
         isOpen={isAddServerOpen}
         onClose={() => setIsAddServerOpen(false)}
-        onServerCreated={() => fetchDashboardData()}
+        onServerCreated={(created) => {
+          if (created?._id) {
+            navigate(`/servers/${created._id}?connect=1`);
+          } else {
+            fetchDashboardData();
+          }
+        }}
       />
 
       <EditServerModal

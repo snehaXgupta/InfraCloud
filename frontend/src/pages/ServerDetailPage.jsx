@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { copyToClipboardSafe } from '../services/clipboard';
 import {
   ArrowLeft,
@@ -101,7 +101,10 @@ const MetricSourceBadge = ({ metrics }) => {
   if (metrics.source === 'prometheus' && !metrics.isStale) {
     text = `Live · ${metrics.lastSampleAt ? formatAge(metrics.lastSampleAt) : 'Prometheus'}`;
     tone = 'bg-[#0e241b] border-emerald-600/40 text-emerald-400';
-  } else if (metrics.source === 'prometheus') {
+  } else if (metrics.source === 'agent-heartbeat' && !metrics.isStale) {
+    text = `Live · Agent (${metrics.lastSampleAt ? formatAge(metrics.lastSampleAt) : 'active'})`;
+    tone = 'bg-[#0e241b] border-emerald-600/40 text-emerald-400';
+  } else if (metrics.source === 'prometheus' || metrics.source === 'agent-heartbeat') {
     text = metrics.lastSampleAt ? `Stale · last sample ${formatAge(metrics.lastSampleAt)}` : 'Stale · no recent samples';
     tone = 'bg-[#2a1d0b] border-amber-600/40 text-amber-400';
   } else if (metrics.source === 'simulated') {
@@ -125,6 +128,7 @@ const MetricSourceBadge = ({ metrics }) => {
 const ServerDetailContent = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { isDark } = useTheme();
   const { user } = useAuth();
   const canAccessTerminal = user?.effectivePermissions?.terminal !== false && (user?.effectivePermissions?.terminal === true || ['Platform Admin', 'DevOps / Infrastructure'].includes(user?.role));
@@ -259,6 +263,13 @@ const ServerDetailContent = () => {
       .then((res) => setCost(res.data?.data || null))
       .catch(() => setCost(null));
   }, [id]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('connect') === '1') {
+      setIsAgentModalOpen(true);
+    }
+  }, [location.search]);
 
   useEffect(() => {
     fetchServerDetails();
@@ -718,8 +729,18 @@ const ServerDetailContent = () => {
                 fontSize={10}
                 tickLine={false}
                 axisLine={false}
-                domain={[0, (dataMax) => (Number.isFinite(dataMax) && dataMax > 0 ? Math.max(20, Math.ceil(dataMax * 1.2)) : 100)]}
-                tickFormatter={(v) => `${v}%`}
+                domain={[
+                  0,
+                  (dataMax) =>
+                    activeMetricTab === 'network'
+                      ? Number.isFinite(dataMax) && dataMax > 0
+                        ? Math.ceil(dataMax * 1.2)
+                        : 10
+                      : Number.isFinite(dataMax) && dataMax > 0
+                      ? Math.max(20, Math.ceil(dataMax * 1.2))
+                      : 100,
+                ]}
+                tickFormatter={(v) => (activeMetricTab === 'network' ? `${v} Mbps` : `${v}%`)}
               />
               <Tooltip
                 content={({ active, payload, label }) => {
@@ -728,7 +749,9 @@ const ServerDetailContent = () => {
                       <div className="bg-white dark:bg-black border border-slate-200 dark:border-[#222222] px-3 py-2 rounded-lg shadow-sm text-[11px] font-mono">
                         <p className="text-slate-500 dark:text-[#888888] mb-1">{payload[0]?.payload?.localTooltipTime || payload[0]?.payload?.timestamp || label}</p>
                         <p className="font-bold text-slate-900 dark:text-white">
-                          {activeMetricTab.toUpperCase()} : {payload[0]?.value}%
+                          {activeMetricTab === 'network'
+                            ? `NET IN : ${payload[0]?.value} Mbps (OUT: ${payload[0]?.payload?.networkOut ?? 0} Mbps)`
+                            : `${activeMetricTab.toUpperCase()} : ${payload[0]?.value}%`}
                         </p>
                       </div>
                     );
@@ -1489,6 +1512,9 @@ const ServerDetailContent = () => {
         server={server}
         onClose={() => {
           setIsAgentModalOpen(false);
+          if (location.search.includes('connect=1')) {
+            navigate(`/servers/${id}`, { replace: true });
+          }
           fetchServerDetails();
         }}
       />

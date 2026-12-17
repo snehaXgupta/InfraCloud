@@ -56,7 +56,11 @@ export const InstallAgentModal = ({ isOpen, server, onClose, onRefreshServer }) 
         }
         if (metricsRes.data?.success) {
           const m = metricsRes.data.data;
-          setMetricsSource(m.source === 'prometheus' && !m.isStale ? 'live' : m.source);
+          setMetricsSource(
+            (m.source === 'prometheus' || m.source === 'agent-heartbeat') && !m.isStale
+              ? 'live'
+              : m.source
+          );
         }
       } catch (err) {
         // Soft ignore; next poll retries
@@ -153,6 +157,11 @@ export const InstallAgentModal = ({ isOpen, server, onClose, onRefreshServer }) 
               className="mt-1 w-full px-2 py-1.5 rounded bg-[#050505] border border-[#1f1f1f] font-mono text-xs text-zinc-200 focus:outline-none focus:border-zinc-500"
             />
           </label>
+          {/localhost|127\.0\.0\.1/.test(panelUrl) && (
+            <p className="text-[11px] text-amber-400">
+              Note: A remote VPS cannot reach <span className="font-mono">localhost</span>. Replace it with your live panel URL (e.g. <span className="font-mono">https://infrax.simpel.ai</span>) or reachable LAN/public IP.
+            </p>
+          )}
 
           <div className="flex items-center gap-2 border-b border-[#1f1f1f] pb-2 font-mono text-xs">
             {[
@@ -182,7 +191,7 @@ export const InstallAgentModal = ({ isOpen, server, onClose, onRefreshServer }) 
           {activeTab === 'manual' && (
             <div className="space-y-2">
               <p className="text-slate-400">
-                Runs only the heartbeat agent in the foreground (any OS with Node.js). Charts need the Linux installer.
+                Runs the agent in the foreground (any OS with Node.js) and streams live CPU, memory, disk, network &amp; OS insights right away.
               </p>
               <CommandBox command={manualCommand} type="manual" />
             </div>
@@ -199,8 +208,8 @@ export const InstallAgentModal = ({ isOpen, server, onClose, onRefreshServer }) 
           />
           <ChecklistItem
             done={metricsLive}
-            label="Metrics arriving in Prometheus"
-            hint={metricsLive ? 'Charts on this page are now live' : 'vmagent pushes every 15 s'}
+            label="Live telemetry streaming"
+            hint={metricsLive ? 'Charts on this page are now live' : 'Updates within ~10 s of agent heartbeat (or 15 s via vmagent)'}
           />
         </div>
 

@@ -299,7 +299,13 @@ export const ServersPage = () => {
       <AddServerModal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        onServerCreated={() => fetchServers()}
+        onServerCreated={(created) => {
+          if (created?._id) {
+            navigate(`/servers/${created._id}?connect=1`);
+          } else {
+            fetchServers();
+          }
+        }}
       />
 
       <EditServerModal

@@ -20,14 +20,14 @@ const { requireScope } = require('../middleware/scope');
 
 router.use(protect);
 
-const SERVER_MANAGERS = [R.ADMIN, R.DEVOPS, R.PROJECT_ADMIN];
+const SERVER_MANAGERS = [R.ADMIN, R.DEVOPS, R.PROJECT_ADMIN, R.CLIENT_ADMIN];
 const bodyClient = requireScope('client', (req) => req.body.clientId);
 
 router.route('/')
   .get(getServers)
   .post(authorize(...SERVER_MANAGERS), bodyClient, createServer);
 
-router.post('/fetch-and-add', authorize(...SERVER_MANAGERS), fetchAndAddServer);
+router.post('/fetch-and-add', authorize(...SERVER_MANAGERS), bodyClient, fetchAndAddServer);
 
 router.use('/:id', requireScope('server'));
 
@@ -38,7 +38,7 @@ router.route('/:id')
 
 router.post('/:id/restart', authorize(...SERVER_MANAGERS, R.CLIENT_ADMIN), restartServer);
 router.get('/:id/metrics', getServerMetrics);
-router.post('/:id/agent-token', authorize(R.ADMIN, R.DEVOPS), issueAgentToken);
+router.post('/:id/agent-token', authorize(R.ADMIN, R.DEVOPS, R.CLIENT_ADMIN), issueAgentToken);
 router.get('/:id/resize-options', getResizeOptions);
 router.post('/:id/resize-requests', authorize(R.ADMIN, R.DEVOPS, R.PROJECT_ADMIN, R.CLIENT_ADMIN), createResizeRequest);
 router.post('/:id/websites', authorize(...SERVER_MANAGERS), addWebsiteToServer);

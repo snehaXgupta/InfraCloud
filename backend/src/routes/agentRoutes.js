@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const router = express.Router();
 const Server = require('../models/Server');
+const MetricSample = require('../models/MetricSample');
 const { requireAgentToken } = require('../services/agentAuth');
 const { evaluateSample } = require('../services/thresholdAlerts');
 const { jobsForAgent, recordProgress, recordResult, verifyFromHeartbeat } = require('../services/operationJobs');
@@ -158,7 +159,22 @@ router.post('/heartbeat', requireAgentToken, async (req, res) => {
     const server = await Server.findById(req.agentServerId);
     if (!server) return res.status(404).json({ success: false, error: 'Server not found' });
 
-    const { memoryTotalMb, diskTotalGb, diskUsedGb, loadAvg, uptimeSeconds, osKernel, agentVersion } = req.body || {};
+    const {
+      memoryTotalMb,
+      diskTotalGb,
+      diskUsedGb,
+      cpuCores,
+      arch,
+      hostname: reportedHost,
+      networkInMbps,
+      networkOutMbps,
+      filesystems,
+      runningServices,
+      loadAvg,
+      uptimeSeconds,
+      osKernel,
+      agentVersion,
+    } = req.body || {};
     const cpu = clampPercent(req.body?.cpuUsage);
     const mem = clampPercent(req.body?.memoryUsage);
     const disk = clampPercent(req.body?.diskUsage);
@@ -186,12 +202,41 @@ router.post('/heartbeat', requireAgentToken, async (req, res) => {
         loadAvg: Array.isArray(loadAvg) ? loadAvg.slice(0, 3).map(Number) : server.metricsSummary?.loadAvg,
       };
       if (typeof osKernel === 'string') server.os = osKernel.slice(0, 200);
-      if (memoryTotalMb > 0) server.compute.ramGb = Math.round(memoryTotalMb / 1024);
+      if (typeof reportedHost === 'string' && reportedHost.trim() && (!server.hostname || server.hostname.endsWith('.local') || server.hostname.endsWith('.lan'))) {
+        server.hostname = reportedHost.trim().slice(0, 120);
+      }
+      if (cpuCores > 0) server.compute.vcpu = Math.round(cpuCores);
+      if (typeof arch === 'string' && arch.trim()) server.compute.arch = arch.trim().slice(0, 32);
+      if (memoryTotalMb > 0) server.compute.ramGb = Math.max(1, Math.round(memoryTotalMb / 1024));
       if (diskTotalGb > 0) server.storage.diskTotalGb = diskTotalGb;
       if (diskUsedGb >= 0) server.storage.diskUsedGb = diskUsedGb;
+      if (typeof networkInMbps === 'number' && Number.isFinite(networkInMbps)) server.network.incomingMbps = networkInMbps;
+      if (typeof networkOutMbps === 'number' && Number.isFinite(networkOutMbps)) server.network.outgoingMbps = networkOutMbps;
+
+      if (Array.isArray(filesystems) || Array.isArray(runningServices)) {
+        server.liveInsights = {
+          filesystems: Array.isArray(filesystems) ? filesystems.slice(0, 32) : (server.liveInsights?.filesystems || []),
+          runningServices: Array.isArray(runningServices) ? runningServices.slice(0, 64) : (server.liveInsights?.runningServices || []),
+          updatedAt: new Date(),
+        };
+      }
 
       if (server.status !== 'maintenance') {
         server.status = await evaluateSample(server, { CPU: cpu, Memory: mem, Disk: disk });
+      }
+
+      // Persist rolling time-series sample (max 1 every 10s per server) for instant real-time charts
+      const latest = await MetricSample.findOne({ serverId: server._id }).sort({ createdAt: -1 }).select('createdAt').lean();
+      if (!latest || Date.now() - new Date(latest.createdAt).getTime() >= 10000) {
+        await MetricSample.create({
+          serverId: server._id,
+          cpu,
+          memory: mem ?? 0,
+          disk: disk ?? 0,
+          load1: Array.isArray(loadAvg) ? Number(loadAvg[0] || 0) : 0,
+          networkIn: typeof networkInMbps === 'number' ? networkInMbps : 0,
+          networkOut: typeof networkOutMbps === 'number' ? networkOutMbps : 0,
+        }).catch(() => {});
       }
     } else if (server.status === 'offline') {
       server.status = 'healthy';

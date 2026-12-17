@@ -119,6 +119,30 @@ const serverSchema = new mongoose.Schema(
       username: { type: String, default: 'root', trim: true },
       port: { type: Number, default: 22, min: 1, max: 65535 },
     },
+    // Real OS filesystems & systemd service status reported by live infra-agent
+    liveInsights: {
+      filesystems: [
+        {
+          filesystem: String,
+          mount: String,
+          size: String,
+          used: String,
+          avail: String,
+          usePercent: String,
+        },
+      ],
+      runningServices: [
+        {
+          name: String,
+          status: String,
+          pid: String,
+          memory: String,
+          cpu: String,
+          uptime: String,
+        },
+      ],
+      updatedAt: { type: Date },
+    },
     // Web server detection & hosted virtual hosts
     webServer: {
       type: { type: String, enum: ['Nginx', 'Apache', 'Nginx + Apache (Reverse Proxy)', 'Caddy', 'LiteSpeed', 'Node.js', 'None'], default: 'Nginx' },

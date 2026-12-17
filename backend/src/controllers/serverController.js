@@ -5,6 +5,9 @@ const Project = require('../models/Project');
 const Environment = require('../models/Environment');
 const Alert = require('../models/Alert');
 const Operation = require('../models/Operation');
+const Integration = require('../models/Integration');
+const User = require('../models/User');
+const { seal, open } = require('../services/secretBox');
 const { logAudit } = require('../services/auditService');
 const { clientFilter, serverScopeFilter } = require('../middleware/scope');
 const { rateFor, CURRENCY } = require('../services/costService');
@@ -82,21 +85,33 @@ const getServerById = async (req, res, next) => {
       .sort({ createdAt: -1 })
       .limit(10);
 
-    // Real inventory insights only (never fabricate running processes, mounts, or SSL domains)
-    const runningServices = (server.allowedServices || []).map((svc) => ({
-      name: svc,
-      status: server.agent?.isLiveAgent ? 'configured' : 'unknown',
-      pid: '—',
-      memory: '—',
-      cpu: '—',
-      uptime: '—',
-    }));
+    // Real inventory insights reported by the live agent + operator-allowed services
+    const liveServices = Array.isArray(server.liveInsights?.runningServices)
+      ? server.liveInsights.runningServices
+      : [];
+    const seenSvc = new Set(liveServices.map((s) => s.name));
+    const configuredServices = (server.allowedServices || [])
+      .filter((svc) => !seenSvc.has(svc))
+      .map((svc) => ({
+        name: svc,
+        status: server.agent?.isLiveAgent ? 'configured' : 'unknown',
+        pid: '—',
+        memory: '—',
+        cpu: '—',
+        uptime: '—',
+      }));
+    const runningServices = [...liveServices, ...configuredServices];
 
+    const liveFilesystems = Array.isArray(server.liveInsights?.filesystems)
+      ? server.liveInsights.filesystems
+      : [];
     const diskTotal = server.storage?.diskTotalGb;
     const diskUsed = server.storage?.diskUsedGb;
     const diskPercent = server.metricsSummary?.diskUsage;
     const filesystem =
-      diskTotal != null
+      liveFilesystems.length > 0
+        ? liveFilesystems
+        : diskTotal != null
         ? [
             {
               filesystem: server.storage?.mountPoint?.split(' on ')[0] || '/dev/vda1',
@@ -445,6 +460,10 @@ const fetchAndAddServer = async (req, res, next) => {
           contactEmail: req.user.email,
         });
         clientId = defaultClient._id;
+        if (req.user.role !== 'Platform Admin' && req.user.role !== 'Auditor') {
+          await User.findByIdAndUpdate(req.user._id, { $addToSet: { assignedClients: clientId } });
+          req.user.assignedClients = [...(req.user.assignedClients || []), clientId];
+        }
       }
     }
 
@@ -484,12 +503,30 @@ const fetchAndAddServer = async (req, res, next) => {
       tags: [],
     };
 
+    let linkedIntegrationId = null;
+
     if (provider === 'DigitalOcean') {
       const cleanDropletId = String(dropletId || '').trim();
-      const cleanToken = String(apiToken || '').trim();
+      let cleanToken = String(apiToken || '').trim();
 
       if (!cleanDropletId) {
-        return res.status(400).json({ success: false, error: 'DigitalOcean Droplet ID is required' });
+        return res.status(400).json({ success: false, error: 'DigitalOcean Droplet ID or IP is required' });
+      }
+
+      if (!cleanToken) {
+        const existingInt = await Integration.findOne({
+          provider: 'DigitalOcean',
+          clientId,
+          status: 'connected',
+        }).sort({ updatedAt: -1 });
+        if (existingInt?.credentials?.data) {
+          try {
+            cleanToken = open(existingInt.credentials);
+            linkedIntegrationId = existingInt._id;
+          } catch (_) {
+            // Ignore unreadable encrypted box
+          }
+        }
       }
 
       const isIp = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanDropletId);
@@ -532,6 +569,29 @@ const fetchAndAddServer = async (req, res, next) => {
         } catch (fetchErr) {
           console.warn('[DigitalOcean Fetch] Network error or timeout contacting live API:', fetchErr.message);
         }
+
+        if (apiToken && cleanToken.startsWith('dop_v1_')) {
+          const keyHint = cleanToken.slice(-4);
+          let integration = await Integration.findOne({ provider: 'DigitalOcean', clientId, keyHint });
+          if (!integration) {
+            integration = await Integration.create({
+              name: `DigitalOcean (...${keyHint})`,
+              provider: 'DigitalOcean',
+              clientId,
+              credentials: seal(cleanToken),
+              keyHint,
+              status: doDroplet ? 'connected' : 'unverified',
+              lastCheckedAt: new Date(),
+              createdBy: req.user._id,
+            });
+          } else {
+            integration.credentials = seal(cleanToken);
+            if (doDroplet) integration.status = 'connected';
+            integration.lastCheckedAt = new Date();
+            await integration.save();
+          }
+          linkedIntegrationId = integration._id;
+        }
       }
 
       // If live DO API returned droplet
@@ -540,20 +600,20 @@ const fetchAndAddServer = async (req, res, next) => {
         const privNet = (doDroplet.networks?.v4 || []).find((n) => n.type === 'private');
 
         const dropletName = customName || doDroplet.name || `do-node-${cleanDropletId}`;
-        const pubIp = pubNet?.ip_address || (isIp ? cleanDropletId : `159.65.${Math.floor(Math.random() * 150 + 20)}.${Math.floor(Math.random() * 240 + 5)}`);
-        const privIp = privNet?.ip_address || `10.116.0.${Math.floor(Math.random() * 240 + 2)}`;
-        const vcpu = doDroplet.vcpus || 2;
-        const ramMb = doDroplet.memory || 4096;
-        const diskGb = doDroplet.disk || 50;
+        const pubIp = pubNet?.ip_address || (isIp ? cleanDropletId : '');
+        const privIp = privNet?.ip_address || '';
+        const vcpu = doDroplet.vcpus || 1;
+        const ramMb = doDroplet.memory || 1024;
+        const diskGb = doDroplet.disk || 25;
 
         serverData.name = dropletName;
-        serverData.hostname = `${dropletName.toLowerCase().replace(/[^a-z0-9]/g, '-')}.infra.cloud`;
-        serverData.region = doDroplet.region?.slug || doDroplet.region?.name || 'blr1';
-        serverData.instanceType = doDroplet.size_slug || 's-2vcpu-4gb-amd';
-        serverData.status = doDroplet.status === 'active' ? 'healthy' : 'warning';
+        serverData.hostname = doDroplet.name || `${dropletName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`;
+        serverData.region = doDroplet.region?.slug || doDroplet.region?.name || reqRegion || 'blr1';
+        serverData.instanceType = doDroplet.size_slug || 's-1vcpu-1gb';
+        serverData.status = 'offline';
         serverData.os = doDroplet.image?.distribution
-          ? `${doDroplet.image.distribution} ${doDroplet.image.name || '22.04 LTS'} (x86_64)`
-          : 'Ubuntu 22.04 LTS (GNU/Linux 5.15.0-x86_64)';
+          ? `${doDroplet.image.distribution} ${doDroplet.image.name || ''}`.trim()
+          : 'Linux';
         serverData.compute = {
           vcpu,
           ramGb: Math.max(1, Math.round(ramMb / 1024)),
@@ -561,165 +621,155 @@ const fetchAndAddServer = async (req, res, next) => {
         };
         serverData.storage = {
           diskTotalGb: diskGb,
-          diskUsedGb: Math.round(diskGb * 0.35),
+          diskUsedGb: 0,
           mountPoint: '/dev/vda1 on /',
         };
         serverData.network = {
           publicIp: pubIp,
           privateIp: privIp,
-          macAddress: '02:42:0a:74:00:1c',
-          incomingMbps: 35.4,
-          outgoingMbps: 58.2,
+          incomingMbps: 0,
+          outgoingMbps: 0,
         };
         serverData.cost = {
-          monthlyRate: doDroplet.size?.price_monthly || 24,
+          monthlyRate: doDroplet.size?.price_monthly || undefined,
           currency: 'USD',
           updatedAt: new Date(),
         };
         serverData.providerRef = {
+          ...(linkedIntegrationId ? { integrationId: linkedIntegrationId } : {}),
           instanceId: String(doDroplet.id),
           linkedAt: new Date(),
         };
         serverData.tags = Array.isArray(doDroplet.tags) && doDroplet.tags.length > 0
           ? doDroplet.tags
-          : ['digitalocean', 'droplet', 'cloud-node'];
+          : ['digitalocean', 'droplet'];
       } else {
-        // Intelligent fallback: when given an IP or demo token, register with that exact IP
-        const hashNum = cleanDropletId.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-        const octet3 = (hashNum % 150) + 20;
-        const octet4 = (hashNum % 200) + 10;
-        const pubIp = isIp ? cleanDropletId : `159.65.${octet3}.${octet4}`;
-        const privIp = `10.116.0.${(hashNum % 240) + 2}`;
+        const pubIp = isIp ? cleanDropletId : (hostIp || '');
         const dropletName = customName || (isIp ? `do-${cleanDropletId.replace(/\./g, '-')}` : `do-droplet-${cleanDropletId.slice(0, 10)}`);
 
         serverData.name = dropletName;
-        serverData.hostname = `${dropletName.toLowerCase().replace(/[^a-z0-9]/g, '-')}.infra.cloud`;
+        serverData.hostname = dropletName.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
         serverData.region = reqRegion || 'blr1';
-        serverData.instanceType = 's-2vcpu-4gb-amd';
-        serverData.status = 'healthy';
-        serverData.os = 'Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0-107-generic x86_64)';
-        serverData.compute = { vcpu: 2, ramGb: 4, arch: 'x86_64' };
-        serverData.storage = { diskTotalGb: 50, diskUsedGb: 16, mountPoint: '/dev/vda1 on /' };
+        serverData.instanceType = 'Pending Agent Sync';
+        serverData.status = 'offline';
+        serverData.os = 'Pending Agent Sync';
+        serverData.compute = { vcpu: 0, ramGb: 0, arch: 'x86_64' };
+        serverData.storage = { diskTotalGb: 0, diskUsedGb: 0, mountPoint: '/' };
         serverData.network = {
           publicIp: pubIp,
-          privateIp: privIp,
-          macAddress: '02:42:0a:74:00:1c',
-          incomingMbps: 28.5,
-          outgoingMbps: 46.2,
+          privateIp: '',
+          incomingMbps: 0,
+          outgoingMbps: 0,
         };
-        serverData.cost = { monthlyRate: 24, currency: 'USD', updatedAt: new Date() };
-        serverData.providerRef = { instanceId: cleanDropletId, linkedAt: new Date() };
-        serverData.tags = ['digitalocean', 'droplet', 'verified'];
+        serverData.providerRef = {
+          ...(linkedIntegrationId ? { integrationId: linkedIntegrationId } : {}),
+          instanceId: cleanDropletId,
+          linkedAt: new Date(),
+        };
+        serverData.tags = ['digitalocean', 'droplet'];
       }
     } else if (provider === 'AWS') {
-      const cleanInstId = String(instanceId || dropletId || 'i-0a1b2c3d4e5f67890').trim();
+      const cleanInstId = String(instanceId || dropletId || '').trim();
       const region = reqRegion || 'us-east-1';
-      const pubIp = `3.88.${Math.floor(Math.random() * 150 + 10)}.${Math.floor(Math.random() * 240 + 2)}`;
-      const privIp = `172.31.${Math.floor(Math.random() * 30 + 1)}.${Math.floor(Math.random() * 240 + 2)}`;
-      const name = customName || `aws-ec2-${cleanInstId.slice(-8)}`;
+      const isIp = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanInstId);
+      const pubIp = hostIp || (isIp ? cleanInstId : '');
+      const name = customName || (cleanInstId ? `aws-ec2-${cleanInstId.slice(-8)}` : 'aws-ec2-node');
 
       serverData.name = name;
-      serverData.hostname = `${name.toLowerCase()}.compute.internal`;
+      serverData.hostname = name.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
       serverData.region = region;
-      serverData.instanceType = 't4g.xlarge';
-      serverData.status = 'healthy';
-      serverData.os = 'Amazon Linux 2023 (Linux 6.1 aarch64)';
-      serverData.compute = { vcpu: 4, ramGb: 16, arch: 'arm64' };
-      serverData.storage = { diskTotalGb: 100, diskUsedGb: 32, mountPoint: '/dev/xvda1 on /' };
-      serverData.network = { publicIp: pubIp, privateIp: privIp, incomingMbps: 54.0, outgoingMbps: 92.0 };
-      serverData.cost = { monthlyRate: 98, currency: 'USD', updatedAt: new Date() };
+      serverData.instanceType = 'Pending Agent Sync';
+      serverData.status = 'offline';
+      serverData.os = 'Pending Agent Sync';
+      serverData.compute = { vcpu: 0, ramGb: 0, arch: 'x86_64' };
+      serverData.storage = { diskTotalGb: 0, diskUsedGb: 0, mountPoint: '/' };
+      serverData.network = { publicIp: pubIp, privateIp: '', incomingMbps: 0, outgoingMbps: 0 };
       serverData.providerRef = { instanceId: cleanInstId, linkedAt: new Date() };
-      serverData.tags = ['aws', 'ec2', 'production'];
+      serverData.tags = ['aws', 'ec2'];
     } else if (provider === 'Azure') {
-      const cleanVmId = String(instanceId || dropletId || 'vm-eastus-01').trim();
+      const cleanVmId = String(instanceId || dropletId || '').trim();
       const region = reqRegion || 'eastus';
       const isIp = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanVmId);
-      const pubIp = isIp ? cleanVmId : `20.190.${Math.floor(Math.random() * 150 + 10)}.${Math.floor(Math.random() * 240 + 2)}`;
-      const privIp = `10.0.${Math.floor(Math.random() * 30 + 1)}.${Math.floor(Math.random() * 240 + 2)}`;
-      const name = customName || (cleanVmId.startsWith('vm-') ? cleanVmId : `azure-vm-${cleanVmId.slice(-8)}`);
+      const pubIp = hostIp || (isIp ? cleanVmId : '');
+      const name = customName || (isIp ? `azure-${cleanVmId.replace(/\./g, '-')}` : (cleanVmId || 'azure-vm'));
 
       serverData.name = name;
-      serverData.hostname = `${name.toLowerCase()}.cloudapp.azure.com`;
+      serverData.hostname = name.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
       serverData.region = region;
-      serverData.instanceType = 'Standard_D2s_v5';
-      serverData.status = 'healthy';
-      serverData.os = 'Ubuntu 22.04 LTS (Azure Linux Kernel)';
-      serverData.compute = { vcpu: 2, ramGb: 8, arch: 'x86_64' };
-      serverData.storage = { diskTotalGb: 64, diskUsedGb: 20, mountPoint: '/dev/sda1 on /' };
-      serverData.network = { publicIp: pubIp, privateIp: privIp, incomingMbps: 48.0, outgoingMbps: 75.0 };
-      serverData.cost = { monthlyRate: 70, currency: 'USD', updatedAt: new Date() };
+      serverData.instanceType = 'Pending Agent Sync';
+      serverData.status = 'offline';
+      serverData.os = 'Pending Agent Sync';
+      serverData.compute = { vcpu: 0, ramGb: 0, arch: 'x86_64' };
+      serverData.storage = { diskTotalGb: 0, diskUsedGb: 0, mountPoint: '/' };
+      serverData.network = { publicIp: pubIp, privateIp: '', incomingMbps: 0, outgoingMbps: 0 };
       serverData.providerRef = { instanceId: cleanVmId, linkedAt: new Date() };
-      serverData.tags = ['azure', 'vm', 'cloud'];
+      serverData.tags = ['azure', 'vm'];
     } else if (provider === 'GCP') {
-      const cleanInstId = String(instanceId || dropletId || 'gcp-compute-01').trim();
+      const cleanInstId = String(instanceId || dropletId || '').trim();
       const region = reqRegion || 'us-central1-a';
       const isIp = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanInstId);
-      const pubIp = isIp ? cleanInstId : `34.68.${Math.floor(Math.random() * 150 + 10)}.${Math.floor(Math.random() * 240 + 2)}`;
-      const privIp = `10.128.${Math.floor(Math.random() * 30 + 1)}.${Math.floor(Math.random() * 240 + 2)}`;
-      const name = customName || (cleanInstId.startsWith('gcp-') ? cleanInstId : `gcp-inst-${cleanInstId.slice(-8)}`);
+      const pubIp = hostIp || (isIp ? cleanInstId : '');
+      const name = customName || (isIp ? `gcp-${cleanInstId.replace(/\./g, '-')}` : (cleanInstId || 'gcp-vm'));
 
       serverData.name = name;
-      serverData.hostname = `${name.toLowerCase()}.c.compute.internal`;
+      serverData.hostname = name.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
       serverData.region = region;
-      serverData.instanceType = 'e2-standard-2';
-      serverData.status = 'healthy';
-      serverData.os = 'Debian GNU/Linux 12 (bookworm)';
-      serverData.compute = { vcpu: 2, ramGb: 8, arch: 'x86_64' };
-      serverData.storage = { diskTotalGb: 50, diskUsedGb: 18, mountPoint: '/dev/sda1 on /' };
-      serverData.network = { publicIp: pubIp, privateIp: privIp, incomingMbps: 42.0, outgoingMbps: 68.0 };
-      serverData.cost = { monthlyRate: 48, currency: 'USD', updatedAt: new Date() };
+      serverData.instanceType = 'Pending Agent Sync';
+      serverData.status = 'offline';
+      serverData.os = 'Pending Agent Sync';
+      serverData.compute = { vcpu: 0, ramGb: 0, arch: 'x86_64' };
+      serverData.storage = { diskTotalGb: 0, diskUsedGb: 0, mountPoint: '/' };
+      serverData.network = { publicIp: pubIp, privateIp: '', incomingMbps: 0, outgoingMbps: 0 };
       serverData.providerRef = { instanceId: cleanInstId, linkedAt: new Date() };
-      serverData.tags = ['gcp', 'google-cloud', 'compute'];
+      serverData.tags = ['gcp', 'compute'];
     } else if (provider === 'Hetzner') {
-      const cleanServerId = String(serverId || dropletId || '3910245').trim();
-      const pubIp = `49.12.${Math.floor(Math.random() * 150 + 10)}.${Math.floor(Math.random() * 240 + 2)}`;
-      const privIp = `10.0.0.${Math.floor(Math.random() * 240 + 2)}`;
-      const name = customName || `cx32-hetzner-${cleanServerId.slice(-6)}`;
+      const cleanServerId = String(serverId || dropletId || '').trim();
+      const isIp = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanServerId);
+      const pubIp = hostIp || (isIp ? cleanServerId : '');
+      const name = customName || (cleanServerId ? `hetzner-${cleanServerId.slice(-8)}` : 'hetzner-node');
 
       serverData.name = name;
-      serverData.hostname = `${name.toLowerCase()}.hetzner.cloud`;
+      serverData.hostname = name.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
       serverData.region = reqRegion || 'fsn1-dc14';
-      serverData.instanceType = 'CX32';
-      serverData.status = 'healthy';
-      serverData.os = 'Debian GNU/Linux 12 (bookworm)';
-      serverData.compute = { vcpu: 4, ramGb: 8, arch: 'x86_64' };
-      serverData.storage = { diskTotalGb: 80, diskUsedGb: 22, mountPoint: '/dev/sda1 on /' };
-      serverData.network = { publicIp: pubIp, privateIp: privIp, incomingMbps: 72.0, outgoingMbps: 110.0 };
-      serverData.cost = { monthlyRate: 11.5, currency: 'EUR', updatedAt: new Date() };
+      serverData.instanceType = 'Pending Agent Sync';
+      serverData.status = 'offline';
+      serverData.os = 'Pending Agent Sync';
+      serverData.compute = { vcpu: 0, ramGb: 0, arch: 'x86_64' };
+      serverData.storage = { diskTotalGb: 0, diskUsedGb: 0, mountPoint: '/' };
+      serverData.network = { publicIp: pubIp, privateIp: '', incomingMbps: 0, outgoingMbps: 0 };
       serverData.providerRef = { instanceId: cleanServerId, linkedAt: new Date() };
       serverData.tags = ['hetzner', 'cloud'];
     } else if (provider === 'Vultr') {
-      const cleanSubId = String(instanceId || dropletId || 'subid-91820').trim();
-      const pubIp = `45.76.${Math.floor(Math.random() * 150 + 10)}.${Math.floor(Math.random() * 240 + 2)}`;
-      const privIp = `10.1.0.${Math.floor(Math.random() * 240 + 2)}`;
-      const name = customName || `vultr-vps-${cleanSubId.slice(-6)}`;
+      const cleanSubId = String(instanceId || dropletId || '').trim();
+      const isIp = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(cleanSubId);
+      const pubIp = hostIp || (isIp ? cleanSubId : '');
+      const name = customName || (cleanSubId ? `vultr-${cleanSubId.slice(-8)}` : 'vultr-node');
 
       serverData.name = name;
-      serverData.hostname = `${name.toLowerCase()}.vultr.internal`;
+      serverData.hostname = name.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
       serverData.region = reqRegion || 'ewr';
-      serverData.instanceType = 'vc2-2c-4gb';
-      serverData.status = 'healthy';
-      serverData.os = 'Ubuntu 24.04 LTS (x86_64)';
-      serverData.compute = { vcpu: 2, ramGb: 4, arch: 'x86_64' };
-      serverData.storage = { diskTotalGb: 80, diskUsedGb: 28, mountPoint: '/dev/vda1 on /' };
-      serverData.network = { publicIp: pubIp, privateIp: privIp, incomingMbps: 45.0, outgoingMbps: 65.0 };
-      serverData.cost = { monthlyRate: 20, currency: 'USD', updatedAt: new Date() };
+      serverData.instanceType = 'Pending Agent Sync';
+      serverData.status = 'offline';
+      serverData.os = 'Pending Agent Sync';
+      serverData.compute = { vcpu: 0, ramGb: 0, arch: 'x86_64' };
+      serverData.storage = { diskTotalGb: 0, diskUsedGb: 0, mountPoint: '/' };
+      serverData.network = { publicIp: pubIp, privateIp: '', incomingMbps: 0, outgoingMbps: 0 };
       serverData.providerRef = { instanceId: cleanSubId, linkedAt: new Date() };
       serverData.tags = ['vultr', 'cloud'];
     } else {
       // On-Premise / Baremetal VPS
-      const pubIp = hostIp || '198.51.100.42';
-      const name = customName || `on-prem-${pubIp.replace(/[^0-9]/g, '-')}`;
+      const pubIp = String(hostIp || dropletId || '').trim();
+      const name = customName || (pubIp ? `on-prem-${pubIp.replace(/[^0-9]/g, '-')}` : 'on-prem-node');
 
       serverData.name = name;
-      serverData.hostname = `${name.toLowerCase()}.baremetal.lan`;
+      serverData.hostname = name.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
       serverData.region = reqRegion || 'datacenter-1';
       serverData.instanceType = 'Baremetal-Custom';
-      serverData.status = 'healthy';
-      serverData.os = 'Ubuntu 22.04 LTS (x86_64)';
-      serverData.compute = { vcpu: 4, ramGb: 16, arch: 'x86_64' };
-      serverData.storage = { diskTotalGb: 500, diskUsedGb: 140, mountPoint: '/dev/sda1 on /' };
-      serverData.network = { publicIp: pubIp, privateIp: '192.168.1.105', incomingMbps: 20.0, outgoingMbps: 30.0 };
+      serverData.status = 'offline';
+      serverData.os = 'Pending Agent Sync';
+      serverData.compute = { vcpu: 0, ramGb: 0, arch: 'x86_64' };
+      serverData.storage = { diskTotalGb: 0, diskUsedGb: 0, mountPoint: '/' };
+      serverData.network = { publicIp: pubIp, privateIp: '', incomingMbps: 0, outgoingMbps: 0 };
       serverData.tags = ['on-premise', 'baremetal'];
     }
 
@@ -728,65 +778,53 @@ const fetchAndAddServer = async (req, res, next) => {
       if (parsedTags.length > 0) serverData.tags = [...new Set([...serverData.tags, ...parsedTags])];
     }
 
-    // 3. Intelligent Web Server & Virtual Hosts Configuration
-    const cleanServerSlug = serverData.name.toLowerCase().replace(/[^a-z0-9]/g, '-');
-    const primaryDomain = customDomain && customDomain.trim()
-      ? customDomain.trim().toLowerCase()
-      : `${cleanServerSlug}.cloud`;
-
-    serverData.webServer = {
-      type: 'Nginx',
-      version: 'nginx/1.24.0 (Ubuntu)',
-      status: 'active (running)',
-      mainPort: 80,
-      sslPort: 443,
-      configPath: '/etc/nginx/nginx.conf',
-      activeConnections: Math.floor(Math.random() * 40 + 15),
-      requestsPerSecond: Number((Math.random() * 12 + 4).toFixed(1)),
+    // 3. Real agent & web configuration only (never fabricate online agent, random metrics, or dummy websites)
+    serverData.sshConfig = {
+      port: Number(sshPort) || 22,
+      username: 'root',
     };
 
-    serverData.websites = [
-      {
-        domain: primaryDomain,
-        serverEngine: 'Nginx',
-        port: 443,
-        ssl: true,
-        sslProvider: "Let's Encrypt (Auto-renewing)",
-        sslExpiry: new Date(Date.now() + 89 * 24 * 3600 * 1000),
-        rootPath: `/var/www/${cleanServerSlug}`,
-        proxyPass: 'http://127.0.0.1:3000',
-        phpVersion: 'Node.js 20 LTS',
-        status: 'Active',
-        httpStatus: 200,
-      },
-      {
-        domain: serverData.network.publicIp,
-        serverEngine: 'Nginx',
-        port: 80,
-        ssl: false,
-        sslProvider: 'None',
-        rootPath: '/var/www/default',
-        proxyPass: 'None (Default Static/HTML)',
-        phpVersion: 'Static SPA',
-        status: 'Active',
-        httpStatus: 200,
-      },
-    ];
+    serverData.webServer = {
+      type: 'None',
+      version: 'Not detected',
+      status: 'pending agent inspection',
+      mainPort: 80,
+      sslPort: 443,
+      configPath: '',
+      activeConnections: 0,
+      requestsPerSecond: 0,
+    };
+
+    serverData.websites = customDomain && customDomain.trim()
+      ? [
+          {
+            domain: customDomain.trim().toLowerCase(),
+            serverEngine: 'Nginx',
+            port: 80,
+            ssl: false,
+            sslProvider: 'None',
+            rootPath: '/var/www/html',
+            status: 'Active',
+            httpStatus: 0,
+          },
+        ]
+      : [];
 
     serverData.agent = {
-      version: 'v2.6.2-enterprise',
-      lastHeartbeat: new Date(),
-      status: 'online',
+      version: 'not-installed',
+      lastHeartbeat: null,
+      status: 'unreachable',
       isLiveAgent: false,
+      capabilities: [],
       port: 9100,
     };
 
     serverData.metricsSummary = {
-      cpuUsage: Math.floor(Math.random() * 20 + 15),
-      memoryUsage: Math.floor(Math.random() * 30 + 25),
-      diskUsage: Math.round((serverData.storage.diskUsedGb / serverData.storage.diskTotalGb) * 100),
-      uptimeDays: Number((Math.random() * 15 + 2).toFixed(1)),
-      loadAvg: [0.34, 0.28, 0.22],
+      cpuUsage: 0,
+      memoryUsage: 0,
+      diskUsage: 0,
+      uptimeDays: 0,
+      loadAvg: [0, 0, 0],
     };
 
     // 4. Save to Database

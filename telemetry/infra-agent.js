@@ -130,22 +130,107 @@ function diskUsage(mount) {
   }
 }
 
+let prevNet = null;
+function networkRatesMbps() {
+  if (!IS_LINUX) return null;
+  try {
+    const lines = fs.readFileSync('/proc/net/dev', 'utf8').split('\n').slice(2);
+    let rxBytes = 0;
+    let txBytes = 0;
+    for (const line of lines) {
+      const parts = line.trim().split(/[:\s]+/).filter(Boolean);
+      if (parts.length < 10) continue;
+      const iface = parts[0];
+      if (iface === 'lo' || iface.startsWith('docker') || iface.startsWith('veth') || iface.startsWith('br-')) continue;
+      rxBytes += Number(parts[1]) || 0;
+      txBytes += Number(parts[9]) || 0;
+    }
+    const now = Date.now();
+    const prev = prevNet;
+    prevNet = { rxBytes, txBytes, at: now };
+    if (!prev || now <= prev.at) return { incomingMbps: 0, outgoingMbps: 0 };
+    const secs = (now - prev.at) / 1000;
+    return {
+      incomingMbps: Math.max(0, Math.round((((rxBytes - prev.rxBytes) * 8) / 1e6 / secs) * 100) / 100),
+      outgoingMbps: Math.max(0, Math.round((((txBytes - prev.txBytes) * 8) / 1e6 / secs) * 100) / 100),
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+let systemInsightsCache = null;
+let lastInsightsCheck = 0;
+function collectSystemInsights() {
+  if (!IS_LINUX) return null;
+  if (systemInsightsCache && Date.now() - lastInsightsCheck < 30000) return systemInsightsCache;
+
+  const filesystems = [];
+  try {
+    const out = execSync('df -Ph -x tmpfs -x devtmpfs -x squashfs -x overlay 2>/dev/null | tail -n +2', {
+      encoding: 'utf-8',
+      timeout: 2000,
+    });
+    for (const line of out.trim().split('\n')) {
+      const p = line.trim().split(/\s+/);
+      if (p.length >= 6) {
+        filesystems.push({
+          filesystem: p[0],
+          size: p[1],
+          used: p[2],
+          avail: p[3],
+          usePercent: p[4],
+          mount: p.slice(5).join(' '),
+        });
+      }
+    }
+  } catch (e) {}
+
+  const runningServices = [];
+  const candidateServices = ['nginx', 'apache2', 'docker', 'postgresql', 'mysql', 'mariadb', 'redis-server', 'ssh', 'sshd', 'caddy', 'node_exporter', 'vmagent', 'infra-agent'];
+  for (const svc of candidateServices) {
+    try {
+      const state = execSync(`systemctl is-active ${svc} 2>/dev/null`, { encoding: 'utf-8', timeout: 800 }).trim();
+      if (state === 'active') {
+        let pid = '—';
+        try {
+          const p = execSync(`systemctl show -p MainPID --value ${svc} 2>/dev/null`, { encoding: 'utf-8', timeout: 800 }).trim();
+          if (p && p !== '0') pid = p;
+        } catch (e) {}
+        runningServices.push({ name: `${svc}.service`, status: 'active (running)', pid, memory: '—', cpu: '—', uptime: '—' });
+      }
+    } catch (e) {}
+  }
+
+  systemInsightsCache = { filesystems, runningServices };
+  lastInsightsCheck = Date.now();
+  return systemInsightsCache;
+}
+
 function collectTelemetry() {
   const total = os.totalmem();
   const used = total - os.freemem();
   const disk = diskUsage('/');
+  const net = networkRatesMbps();
+  const insights = collectSystemInsights();
   return {
     cpuUsage: cpuUsage(),
+    cpuCores: os.cpus().length || 1,
+    arch: os.arch(),
     memoryUsage: Math.round((used / total) * 1000) / 10,
     memoryTotalMb: Math.round(total / 1048576),
     memoryUsedMb: Math.round(used / 1048576),
     diskUsage: disk ? disk.percent : undefined,
     diskTotalGb: disk ? disk.totalGb : undefined,
     diskUsedGb: disk ? disk.usedGb : undefined,
+    networkInMbps: net ? net.incomingMbps : undefined,
+    networkOutMbps: net ? net.outgoingMbps : undefined,
     loadAvg: os.loadavg().map((l) => Math.round(l * 100) / 100),
     uptimeSeconds: Math.round(os.uptime()),
     hostname: os.hostname(),
     osKernel: `${os.type()} ${os.release()} (${os.arch()})`,
+    filesystems: insights ? insights.filesystems : undefined,
+    runningServices: insights ? insights.runningServices : undefined,
     agentVersion: AGENT_VERSION,
     capabilities: CAPABILITIES,
   };

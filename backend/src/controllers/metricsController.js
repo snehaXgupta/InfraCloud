@@ -1,9 +1,64 @@
 const Server = require('../models/Server');
+const MetricSample = require('../models/MetricSample');
 const { getServerMetrics: queryPrometheus } = require('../services/prometheusService');
 const { generateTimeSeriesMetrics } = require('../services/metricService');
 
 // Simulated charts are strictly opt-in (only when METRICS_SIMULATION_FALLBACK=true).
 const simulationAllowed = () => process.env.METRICS_SIMULATION_FALLBACK === 'true';
+
+const RANGE_MS = {
+  '5m': 5 * 60 * 1000,
+  '15m': 15 * 60 * 1000,
+  '1h': 60 * 60 * 1000,
+  '6h': 6 * 60 * 60 * 1000,
+  '24h': 24 * 60 * 60 * 1000,
+  '7d': 24 * 60 * 60 * 1000,
+  '30d': 24 * 60 * 60 * 1000,
+};
+
+const queryHeartbeatSamples = async (serverId, timeRange) => {
+  const windowMs = RANGE_MS[timeRange] || RANGE_MS['1h'];
+  const since = new Date(Date.now() - windowMs);
+  const rows = await MetricSample.find({ serverId, createdAt: { $gte: since } })
+    .sort({ createdAt: 1 })
+    .limit(360)
+    .lean();
+
+  if (!rows.length) return null;
+
+  const last = rows[rows.length - 1];
+  const isStale = Date.now() - new Date(last.createdAt).getTime() > 60 * 1000;
+
+  return {
+    lastSampleAt: last.createdAt,
+    isStale,
+    current: {
+      cpu: last.cpu,
+      memory: last.memory,
+      disk: last.disk,
+      load1: last.load1,
+      networkIn: last.networkIn,
+      networkOut: last.networkOut,
+    },
+    series: rows.map((r) => {
+      const d = new Date(r.createdAt);
+      return {
+        timestamp: d.toISOString(),
+        label: d.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: ['5m', '15m'].includes(timeRange) ? '2-digit' : undefined,
+        }),
+        cpu: r.cpu,
+        memory: r.memory,
+        disk: r.disk,
+        networkIn: r.networkIn,
+        networkOut: r.networkOut,
+        load1: r.load1,
+      };
+    }),
+  };
+};
 
 // @desc    Get historical time-series metrics for a server
 // @route   GET /api/servers/:id/metrics
@@ -54,6 +109,28 @@ const getServerMetrics = async (req, res, next) => {
       });
     }
 
+    // Live agent heartbeat samples (instant telemetry even before vmagent/Prometheus catches up)
+    const hb = await queryHeartbeatSamples(server._id, timeRange);
+    if (hb) {
+      return res.json({
+        success: true,
+        data: {
+          timeRange,
+          source: 'agent-heartbeat',
+          lastSampleAt: hb.lastSampleAt,
+          isStale: hb.isStale,
+          server: serverInfo,
+          currentSummary: {
+            ...hb.current,
+            agentVersion: server.agent?.version,
+            heartbeat: server.agent?.status,
+            isLiveAgent: serverInfo.isLiveAgent,
+          },
+          series: hb.series,
+        },
+      });
+    }
+
     if (simulationAllowed()) {
       return res.json({
         success: true,
@@ -70,7 +147,7 @@ const getServerMetrics = async (req, res, next) => {
       data: {
         timeRange,
         source: 'none',
-        sourceReason: promError || 'No samples in Prometheus for this server yet',
+        sourceReason: promError || 'No samples received yet — install and start the host agent',
         lastSampleAt: null,
         isStale: true,
         server: serverInfo,
