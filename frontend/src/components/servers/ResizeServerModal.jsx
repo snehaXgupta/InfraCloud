@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Sliders, ShieldCheck, Link2, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Sliders, ShieldCheck, Link2, AlertTriangle, CheckCircle2, ArrowRight, Plug } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { LoadingSpinner } from '../common/LoadingSpinner';
@@ -34,8 +34,35 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
   const [takeSnapshot, setTakeSnapshot] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [created, setCreated] = useState(null);
+  const [integrations, setIntegrations] = useState([]);
+  const [selectedIntId, setSelectedIntId] = useState('');
+  const [instances, setInstances] = useState([]);
+  const [loadingInstances, setLoadingInstances] = useState(false);
+  const [selectedInstId, setSelectedInstId] = useState('');
+  const [isLinking, setIsLinking] = useState(false);
 
   const canRequest = REQUESTER_ROLES.includes(user?.role);
+
+  const loadPlan = async () => {
+    if (!server?._id) return;
+    setIsLoading(true);
+    try {
+      const res = await api.get(`/servers/${server._id}/resize-options`);
+      const data = res.data.data;
+      setPlan(data);
+      setSelected(data.candidates.find((c) => c.recommended)?.type || null);
+      if (!data.link) {
+        api
+          .get('/integrations')
+          .then((intRes) => setIntegrations(intRes.data?.data || []))
+          .catch(() => setIntegrations([]));
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Could not load resize options');
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!isOpen || !server?._id) return;
@@ -44,17 +71,53 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
     setReason('');
     setScheduledFor('');
     setTakeSnapshot(true);
-    setIsLoading(true);
-    api
-      .get(`/servers/${server._id}/resize-options`)
-      .then((res) => {
-        const data = res.data.data;
-        setPlan(data);
-        setSelected(data.candidates.find((c) => c.recommended)?.type || null);
-      })
-      .catch((err) => showError(err.response?.data?.error || 'Could not load resize options'))
-      .finally(() => setIsLoading(false));
+    setSelectedIntId('');
+    setInstances([]);
+    setSelectedInstId('');
+    loadPlan();
   }, [isOpen, server?._id]);
+
+  useEffect(() => {
+    if (!selectedIntId) {
+      setInstances([]);
+      setSelectedInstId('');
+      return;
+    }
+    setLoadingInstances(true);
+    api
+      .get(`/integrations/${selectedIntId}/instances`)
+      .then((res) => {
+        const list = res.data?.data || [];
+        setInstances(list);
+        const match = list.find(
+          (inst) =>
+            (server?.network?.publicIp && inst.ip === server.network.publicIp) ||
+            (server?.providerRef?.instanceId && String(inst.id) === String(server.providerRef.instanceId))
+        );
+        setSelectedInstId(match ? String(match.id) : list[0] ? String(list[0].id) : '');
+      })
+      .catch((err) => {
+        showError(err.response?.data?.error || 'Could not fetch provider instances');
+        setInstances([]);
+      })
+      .finally(() => setLoadingInstances(false));
+  }, [selectedIntId]);
+
+  const handleQuickLink = async () => {
+    if (!selectedIntId || !selectedInstId || !server?._id) return;
+    setIsLinking(true);
+    try {
+      await api.post(`/integrations/${selectedIntId}/link`, {
+        links: [{ instanceId: selectedInstId, serverId: server._id }],
+      });
+      success('Server linked to provider account');
+      await loadPlan();
+    } catch (err) {
+      showError(err.response?.data?.error || 'Could not link server to integration');
+    } finally {
+      setIsLinking(false);
+    }
+  };
 
   const money = useMemo(() => {
     const fmt = new Intl.NumberFormat([], { style: 'currency', currency: plan?.currency || 'USD' });
@@ -65,7 +128,14 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!target) return showError('Choose a size first');
+    if (!plan?.executable) {
+      showError(plan?.notExecutableReason || 'Link a provider account before submitting a resize');
+      return;
+    }
+    if (!target) return showError('Choose a target plan first');
+    if (!reason || reason.trim().length < 5) {
+      return showError('Please enter a reason (at least 5 characters)');
+    }
     setIsSubmitting(true);
     try {
       const res = await api.post(`/servers/${server._id}/resize-requests`, {
@@ -181,7 +251,67 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
             </div>
           )}
           {!plan.executable && (
-            <div className="p-3 rounded-lg border border-slate-200 dark:border-[#1f1f1f] bg-slate-50 dark:bg-[#050505] text-slate-600 dark:text-slate-300">{plan.notExecutableReason}</div>
+            <div className="p-3.5 rounded-lg border border-amber-500/30 bg-amber-500/10 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="text-amber-800 dark:text-amber-200 leading-relaxed">
+                  <span className="font-semibold">Action required: </span>
+                  {plan.notExecutableReason}
+                </div>
+                <Link
+                  to="/integrations"
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs shrink-0 transition-colors"
+                >
+                  <Plug className="w-3.5 h-3.5" />
+                  <span>Link Provider Account</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+
+              {!plan.link && integrations.length > 0 && (
+                <div className="pt-2 border-t border-amber-500/20 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <select
+                    value={selectedIntId}
+                    onChange={(e) => setSelectedIntId(e.target.value)}
+                    className="flex-1 px-2.5 py-1.5 rounded bg-white dark:bg-black border border-slate-200 dark:border-[#222222] text-xs text-slate-900 dark:text-white"
+                  >
+                    <option value="">Quick-link existing provider integration...</option>
+                    {integrations.map((intg) => (
+                      <option key={intg._id} value={intg._id}>
+                        {intg.name} ({intg.provider})
+                      </option>
+                    ))}
+                  </select>
+
+                  {selectedIntId && (
+                    <select
+                      value={selectedInstId}
+                      disabled={loadingInstances}
+                      onChange={(e) => setSelectedInstId(e.target.value)}
+                      className="flex-1 px-2.5 py-1.5 rounded bg-white dark:bg-black border border-slate-200 dark:border-[#222222] text-xs font-mono text-slate-900 dark:text-white"
+                    >
+                      {loadingInstances ? (
+                        <option value="">Loading instances...</option>
+                      ) : instances.length === 0 ? (
+                        <option value="">No instances found</option>
+                      ) : (
+                        instances.map((inst) => (
+                          <option key={inst.id} value={inst.id}>
+                            {inst.label} ({inst.ip || inst.id})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  )}
+
+                  {selectedIntId && selectedInstId && (
+                    <Button type="button" size="xs" onClick={handleQuickLink} isLoading={isLinking}>
+                      Link Now
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Sizes */}
@@ -232,32 +362,52 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
           </div>
 
           {/* Request */}
-          {canRequest && plan.executable && !plan.activeRequest ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <label className="md:col-span-2 block">
-                <span className="text-slate-500 dark:text-[#888888]">Reason *</span>
+          {canRequest && !plan.activeRequest ? (
+            <div className={`grid grid-cols-1 md:grid-cols-3 gap-3 ${!plan.executable ? 'opacity-60' : ''}`}>
+              <div className="md:col-span-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-slate-500 dark:text-[#888888]">Reason *</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {['Right-sizing idle capacity', 'Memory / CPU pressure', 'Scheduled scaling'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        disabled={!plan.executable}
+                        onClick={() => setReason(preset)}
+                        className="px-2 py-0.5 rounded border border-slate-200 dark:border-[#222222] bg-slate-100 dark:bg-[#111111] hover:border-slate-400 dark:hover:border-[#444444] text-[10px] text-slate-600 dark:text-slate-300 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <textarea
-                  required
-                  minLength={5}
                   rows={2}
+                  disabled={!plan.executable}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="e.g. Memory p95 above 85% all week; checkout slowing down"
-                  className="mt-1 w-full px-2 py-1.5 rounded bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
+                  className="w-full px-2 py-1.5 rounded bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors disabled:cursor-not-allowed"
                 />
-              </label>
+              </div>
               <div className="space-y-2">
                 <label className="block">
                   <span className="text-slate-500 dark:text-[#888888]">Run at (optional)</span>
                   <input
                     type="datetime-local"
+                    disabled={!plan.executable}
                     value={scheduledFor}
                     onChange={(e) => setScheduledFor(e.target.value)}
-                    className="mt-1 w-full px-2 py-1.5 rounded bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] text-slate-900 dark:text-white focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
+                    className="mt-1 w-full px-2 py-1.5 rounded bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] text-slate-900 dark:text-white focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors disabled:cursor-not-allowed"
                   />
                 </label>
                 <label className="flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300">
-                  <input type="checkbox" checked={takeSnapshot} onChange={(e) => setTakeSnapshot(e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    disabled={!plan.executable}
+                    checked={takeSnapshot}
+                    onChange={(e) => setTakeSnapshot(e.target.checked)}
+                  />
                   Take a snapshot first
                 </label>
               </div>
@@ -266,9 +416,9 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
             !canRequest && <p className="text-slate-500">Your role can view resize plans but not request a resize.</p>
           )}
 
-          <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-[#1f1f1f]">
+          <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-[#1f1f1f] flex-wrap">
             <div className="text-slate-500 dark:text-[#888888]">
-              {target && (
+              {target ? (
                 <>
                   {plan.current.type} → <span className="text-slate-900 dark:text-white font-mono">{target.type}</span> ·{' '}
                   <span className={target.monthlyCostDelta > 0 ? 'text-amber-400' : 'text-emerald-400'}>
@@ -276,13 +426,37 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
                     {money(target.monthlyCostDelta)}/month
                   </span>
                 </>
+              ) : (
+                <span>Select a target plan above</span>
               )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex items-center gap-2">
               <Button variant="outline" onClick={onClose}>Close</Button>
-              {canRequest && plan.executable && !plan.activeRequest && (
-                <Button type="submit" disabled={!target || isSubmitting} leftIcon={<Sliders className="w-3.5 h-3.5" />}>
-                  {plan.requiresApproval ? 'Request approval' : 'Queue resize'}
+              {canRequest && (
+                <Button
+                  type="submit"
+                  disabled={!plan.executable || !!plan.activeRequest || !target || isSubmitting}
+                  isLoading={isSubmitting}
+                  title={
+                    plan.activeRequest
+                      ? 'A resize request is already active for this server'
+                      : !plan.executable
+                        ? plan.notExecutableReason
+                        : !target
+                          ? 'Select a target size first'
+                          : undefined
+                  }
+                  leftIcon={<Sliders className="w-3.5 h-3.5" />}
+                >
+                  {plan.activeRequest
+                    ? 'Resize Active'
+                    : !plan.link
+                      ? 'Link Provider to Resize'
+                      : !plan.executable
+                        ? 'Resize Disabled'
+                        : plan.requiresApproval
+                          ? 'Request Approval'
+                          : 'Queue Resize'}
                 </Button>
               )}
             </div>

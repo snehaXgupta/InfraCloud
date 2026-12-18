@@ -48,7 +48,7 @@ import { Badge, ServerStatusBadge, SeverityBadge, ProviderBadge } from '../compo
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
-import { OperationModal } from '../components/servers/OperationModal';
+import { OperationModal, StatusBadge, postCheckTone } from '../components/servers/OperationModal';
 import { ResizeServerModal } from '../components/servers/ResizeServerModal';
 import { RestartServerModal } from '../components/servers/RestartServerModal';
 import { isServerActive } from '../components/servers/DropletCard';
@@ -997,14 +997,28 @@ const ServerDetailContent = () => {
                       <div className="flex items-center gap-2">
                         <TerminalSquare className="w-4 h-4 text-slate-700 dark:text-white" />
                         <span className="font-bold text-slate-900 dark:text-white">{op.operationType}</span>
-                        <span className="px-2 py-0.5 rounded text-[10px] bg-[#0f291e] text-[#22c55e] border border-[#166534]">
-                          {op.status}
-                        </span>
+                        <StatusBadge status={op.status} />
                       </div>
                       <span className="text-slate-500 dark:text-[#888888] font-mono text-[11px]">
                         {new Date(op.createdAt).toLocaleString()} ({op.executionTimeMs}ms)
                       </span>
                     </div>
+
+                    {op.postCheck?.detail && (
+                      <div
+                        className={`text-xs ${
+                          { green: 'text-emerald-400', amber: 'text-amber-400', red: 'text-rose-400' }[postCheckTone(op.postCheck)]
+                        }`}
+                      >
+                        Post-check: {op.postCheck.detail}
+                      </div>
+                    )}
+
+                    {op.error && (
+                      <div className="text-xs text-rose-400 font-mono">
+                        Error: {op.error}
+                      </div>
+                    )}
 
                     {op.output && (
                       <pre className="code-box p-3 rounded-lg text-[11px] text-slate-200 bg-slate-950 dark:bg-black border border-slate-800 dark:border-[#1f1f1f] overflow-x-auto whitespace-pre-wrap max-h-32 font-mono">
