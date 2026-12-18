@@ -45,16 +45,22 @@ export const DeleteServerModal = ({ isOpen, server, onClose, onServerDeleted }) 
           </div>
         </div>
 
-        <div className="flex justify-end gap-3 pt-2">
+        <p className="text-[11px] text-slate-500 dark:text-[#888888]">
+          Press and hold the red bar below for <strong className="text-slate-700 dark:text-slate-200">3 seconds</strong> until it fills from left to right to destroy this server.
+        </p>
+
+        <div className="flex justify-end gap-3 pt-2 border-t border-slate-200 dark:border-[#1f1f1f]">
           <Button variant="outline" onClick={onClose} disabled={isDeleting}>
             Cancel
           </Button>
           <HoldToDeleteButton
             size="md"
+            durationMs={3000}
             variant="danger"
             onConfirm={handleDelete}
             disabled={isDeleting}
-            title="Hold 5s to destroy server"
+            title="Hold for 3 seconds to destroy server"
+            className="min-w-[205px]"
           >
             Destroy Server
           </HoldToDeleteButton>

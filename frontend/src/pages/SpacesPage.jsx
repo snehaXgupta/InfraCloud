@@ -7,6 +7,7 @@ import {
   Globe,
   FileText,
   Upload,
+  Trash2,
   Link2,
   Download,
   ArrowLeft,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Button } from '../components/common/Button';
-import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
+import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner, EmptyState } from '../components/common/LoadingSpinner';
@@ -48,6 +49,7 @@ export const SpacesPage = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [blobSearch, setBlobSearch] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null); // { type: 'bucket' | 'blob', item }
 
   // Create Bucket Modal
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -351,14 +353,14 @@ export const SpacesPage = () => {
                 >
                   Upload Blob
                 </Button>
-                <HoldToDeleteButton
+                <Button
                   variant="danger"
                   size="sm"
-                  onConfirm={() => handleDeleteBucket(selectedBucket)}
-                  title={`Hold 5s to delete bucket '${selectedBucket.name}'`}
+                  onClick={() => setDeleteTarget({ type: 'bucket', item: selectedBucket })}
+                  leftIcon={<Trash2 className="w-3.5 h-3.5" />}
                 >
                   Delete Bucket
-                </HoldToDeleteButton>
+                </Button>
               </>
             )}
           </div>
@@ -465,13 +467,14 @@ export const SpacesPage = () => {
                             <Download className="w-3 h-3" />
                           </Button>
                           {canManage && (
-                            <HoldToDeleteButton
+                            <Button
                               size="xs"
                               variant="danger"
-                              iconOnly
-                              onConfirm={() => handleDeleteBlob(blob)}
-                              title={`Hold 5s to delete blob '${blob.key}'`}
-                            />
+                              onClick={() => setDeleteTarget({ type: 'blob', item: blob })}
+                              title={`Delete blob '${blob.key}'`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </Button>
                           )}
                         </div>
                       </td>
@@ -554,6 +557,36 @@ export const SpacesPage = () => {
             </div>
           </form>
         </Modal>
+
+        <ConfirmDeleteModal
+          isOpen={!!deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          title={deleteTarget?.type === 'bucket' ? 'Delete Space Bucket' : 'Delete Blob'}
+          confirmLabel={deleteTarget?.type === 'bucket' ? 'Delete Bucket' : 'Delete Blob'}
+          message={
+            deleteTarget?.type === 'bucket' ? (
+              (deleteTarget.item?.totalObjects || 0) > 0 ? (
+                <>
+                  Delete bucket <strong className="text-slate-900 dark:text-white font-mono">{deleteTarget.item.name}</strong> and all{' '}
+                  <strong>{deleteTarget.item.totalObjects}</strong> blob(s) inside it?
+                </>
+              ) : (
+                <>
+                  Delete empty bucket <strong className="text-slate-900 dark:text-white font-mono">{deleteTarget.item?.name}</strong>?
+                </>
+              )
+            ) : deleteTarget?.type === 'blob' ? (
+              <>
+                Are you sure you want to delete blob <strong className="text-slate-900 dark:text-white font-mono">{deleteTarget.item?.key}</strong>?
+              </>
+            ) : null
+          }
+          onConfirm={() =>
+            deleteTarget?.type === 'bucket'
+              ? handleDeleteBucket(deleteTarget.item)
+              : handleDeleteBlob(deleteTarget?.item)
+          }
+        />
       </div>
     );
   }

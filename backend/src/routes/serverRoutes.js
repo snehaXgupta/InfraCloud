@@ -34,7 +34,7 @@ router.use('/:id', requireScope('server'));
 router.route('/:id')
   .get(getServerById)
   .put(authorize(...SERVER_MANAGERS), bodyClient, updateServer)
-  .delete(authorize(R.ADMIN), deleteServer);
+  .delete(authorize(R.ADMIN, R.CLIENT_ADMIN), deleteServer);
 
 router.post('/:id/restart', authorize(...SERVER_MANAGERS, R.CLIENT_ADMIN), restartServer);
 router.get('/:id/metrics', getServerMetrics);

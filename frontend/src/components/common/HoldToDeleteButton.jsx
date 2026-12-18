@@ -2,21 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, Trash2 } from 'lucide-react';
 
 /**
- * Hold-for-5s destructive action button that fills left-to-right as the user
- * holds pointer/keyboard input and triggers `onConfirm` upon completion.
+ * Hold-for-3s destructive button with a horizontal red fill bar from left to right.
+ * Triggers `onConfirm` once held continuously for `durationMs` (default 3000ms).
  */
 export const HoldToDeleteButton = ({
   onConfirm,
-  durationMs = 5000,
-  children,
+  durationMs = 3000,
+  children = 'Delete',
   icon,
-  iconOnly = false,
   variant = 'danger',
-  size = 'xs',
+  size = 'md',
   disabled = false,
-  title = 'Hold for 5 seconds to delete',
+  title = 'Press and hold for 3 seconds to delete',
   className = '',
-  showHint = true,
 }) => {
   const [progress, setProgress] = useState(0);
   const [isHolding, setIsHolding] = useState(false);
@@ -28,6 +26,10 @@ export const HoldToDeleteButton = ({
   const holdingRef = useRef(false);
   const mountedRef = useRef(true);
   const hintTimerRef = useRef(null);
+  const buttonRef = useRef(null);
+  const latestOnConfirmRef = useRef(onConfirm);
+
+  latestOnConfirmRef.current = onConfirm;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -49,12 +51,12 @@ export const HoldToDeleteButton = ({
     setIsHolding(false);
     setProgress(0);
 
-    if (wasHolding && triggerTapHint && showHint) {
+    if (wasHolding && triggerTapHint) {
       setShowTapHint(true);
       if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
       hintTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setShowTapHint(false);
-      }, 1500);
+      }, 1600);
     }
   };
 
@@ -63,10 +65,14 @@ export const HoldToDeleteButton = ({
     const handleWindowRelease = () => stopHold(true);
     window.addEventListener('pointerup', handleWindowRelease);
     window.addEventListener('pointercancel', handleWindowRelease);
+    window.addEventListener('mouseup', handleWindowRelease);
+    window.addEventListener('touchend', handleWindowRelease);
     window.addEventListener('blur', handleWindowRelease);
     return () => {
       window.removeEventListener('pointerup', handleWindowRelease);
       window.removeEventListener('pointercancel', handleWindowRelease);
+      window.removeEventListener('mouseup', handleWindowRelease);
+      window.removeEventListener('touchend', handleWindowRelease);
       window.removeEventListener('blur', handleWindowRelease);
     };
   }, [isHolding]);
@@ -82,7 +88,7 @@ export const HoldToDeleteButton = ({
     setProgress(1);
     setIsDeleting(true);
     try {
-      await onConfirm?.();
+      await latestOnConfirmRef.current?.();
     } finally {
       if (mountedRef.current) {
         setIsDeleting(false);
@@ -116,16 +122,38 @@ export const HoldToDeleteButton = ({
   const handlePointerDown = (e) => {
     e.stopPropagation();
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch (_) {
+      // Ignore environments without pointer capture
+    }
     startHold();
+  };
+
+  const handlePointerMove = (e) => {
+    if (!holdingRef.current || !buttonRef.current) return;
+    const rect = buttonRef.current.getBoundingClientRect();
+    const pad = 24;
+    if (
+      e.clientX < rect.left - pad ||
+      e.clientX > rect.right + pad ||
+      e.clientY < rect.top - pad ||
+      e.clientY > rect.bottom + pad
+    ) {
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      } catch (_) {}
+      stopHold(false);
+    }
   };
 
   const handlePointerUp = (e) => {
     e.stopPropagation();
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch (_) {}
     if (holdingRef.current) stopHold(true);
-  };
-
-  const handlePointerLeave = () => {
-    if (holdingRef.current) stopHold(false);
   };
 
   const handleKeyDown = (e) => {
@@ -146,78 +174,83 @@ export const HoldToDeleteButton = ({
 
   const variants = {
     danger:
-      'bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-300 dark:border-rose-800/70 shadow-sm font-medium focus:ring-rose-500',
+      'bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-950/70 text-rose-700 dark:text-rose-200 border border-rose-400 dark:border-rose-700/80 shadow-sm font-medium focus:ring-rose-500',
     outline:
-      'bg-transparent hover:bg-rose-50 dark:hover:bg-rose-950/30 text-slate-700 dark:text-[#ededed] hover:text-rose-600 dark:hover:text-rose-400 border border-slate-200 dark:border-[#222222] hover:border-rose-300 dark:hover:border-rose-800/70',
-    subtle:
-      'bg-slate-100 dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#222] hover:bg-rose-50 dark:hover:bg-[#200808] hover:border-rose-300 dark:hover:border-rose-900/60 text-slate-400 dark:text-[#666] hover:text-rose-600 dark:hover:text-rose-400',
+      'bg-transparent hover:bg-rose-50 dark:hover:bg-rose-950/30 text-slate-700 dark:text-[#ededed] hover:text-rose-600 dark:hover:text-rose-300 border border-slate-300 dark:border-[#2a2a2a] hover:border-rose-400 dark:hover:border-rose-700',
   };
 
   const sizes = {
-    icon: 'p-1.5 rounded-md',
-    xs: iconOnly ? 'text-xs p-1.5 rounded-lg' : 'text-xs px-2.5 py-1.5 gap-1.5 rounded-lg',
-    sm: iconOnly ? 'text-xs p-2 rounded-lg' : 'text-xs px-3 py-2 gap-1.5 rounded-lg',
-    md: iconOnly ? 'text-sm p-2.5 rounded-lg' : 'text-sm px-4 py-2.5 gap-2 rounded-lg',
+    xs: 'text-xs px-3 py-1.5 gap-1.5 rounded-lg',
+    sm: 'text-xs px-3.5 py-2 gap-1.5 rounded-lg',
+    md: 'text-sm px-5 py-2.5 gap-2 rounded-lg',
   };
 
   const iconEl = isDeleting ? (
     <Loader2 className={`${size === 'md' ? 'w-4 h-4' : 'w-3.5 h-3.5'} animate-spin text-current`} />
   ) : (
-    icon || <Trash2 className={size === 'md' ? 'w-4 h-4' : size === 'xs' && iconOnly ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+    icon || <Trash2 className={size === 'md' ? 'w-4 h-4' : 'w-3.5 h-3.5'} />
   );
 
+  const pct = Math.min(100, Math.max(0, progress * 100));
+  const totalSec = Math.round(durationMs / 1000);
   const remainingSec = Math.max(0.1, ((1 - progress) * durationMs) / 1000).toFixed(1);
-  const clipPct = Math.max(0, (1 - progress) * 100);
+  const clipInset = `inset(0 ${Math.max(0, 100 - pct)}% 0 0)`;
+
+  const label = isDeleting
+    ? 'Deleting...'
+    : isHolding
+      ? `Hold (${remainingSec}s)`
+      : showTapHint
+        ? `Hold for ${totalSec}s`
+        : `${children} (Hold ${totalSec}s)`;
 
   const content = (
     <>
       <span className="shrink-0">{iconEl}</span>
-      {!iconOnly && children && <span>{children}</span>}
+      <span className="whitespace-nowrap font-medium">{label}</span>
     </>
   );
 
   return (
-    <div className="relative inline-flex">
-      {(isHolding || showTapHint) && !isDeleting && (
-        <span
-          role="status"
-          className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-mono font-semibold shadow-md z-30"
-        >
-          {isHolding ? `Hold ${remainingSec}s` : 'Hold 5s'}
-        </span>
-      )}
+    <button
+      ref={buttonRef}
+      type="button"
+      draggable={false}
+      disabled={disabled || isDeleting}
+      title={title}
+      aria-label={`${children} (press and hold for ${totalSec} seconds)`}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onKeyDown={handleKeyDown}
+      onKeyUp={handleKeyUp}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => {
+        if (isHolding) e.preventDefault();
+      }}
+      className={`relative overflow-hidden inline-flex items-center justify-center transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-rose-500 disabled:opacity-50 disabled:cursor-not-allowed select-none cursor-pointer touch-none ${variants[variant] || variants.danger} ${sizes[size] || sizes.md} ${className}`}
+    >
+      {/* Horizontal red progress bar filling left to right */}
+      <span
+        aria-hidden="true"
+        style={{ width: `${pct}%` }}
+        className="pointer-events-none absolute inset-y-0 left-0 bg-rose-600"
+      />
 
-      <button
-        type="button"
-        disabled={disabled || isDeleting}
-        title={title}
-        aria-label={typeof children === 'string' ? `${children} (hold 5 seconds)` : title}
-        onPointerDown={handlePointerDown}
-        onPointerUp={handlePointerUp}
-        onPointerLeave={handlePointerLeave}
-        onPointerCancel={handlePointerLeave}
-        onKeyDown={handleKeyDown}
-        onKeyUp={handleKeyUp}
-        onClick={(e) => e.stopPropagation()}
-        onContextMenu={(e) => {
-          if (isHolding) e.preventDefault();
-        }}
-        className={`relative overflow-hidden inline-flex items-center justify-center transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-offset-1 focus:ring-rose-500 disabled:opacity-50 disabled:cursor-not-allowed select-none cursor-pointer touch-none ${variants[variant]} ${sizes[size]} ${className}`}
+      {/* Base layer */}
+      <span className={`relative z-10 inline-flex items-center justify-center ${size === 'md' ? 'gap-2' : 'gap-1.5'}`}>
+        {content}
+      </span>
+
+      {/* Crisp white foreground clipped cleanly to the filled bar */}
+      <span
+        aria-hidden="true"
+        style={{ clipPath: clipInset, WebkitClipPath: clipInset }}
+        className={`pointer-events-none absolute inset-0 z-20 inline-flex items-center justify-center text-white ${size === 'md' ? 'gap-2' : 'gap-1.5'}`}
       >
-        {/* Base layer */}
-        <span className={`inline-flex items-center justify-center ${size === 'md' ? 'gap-2' : 'gap-1.5'}`}>
-          {content}
-        </span>
-
-        {/* Left-to-right fill layer clipped cleanly to button bounds */}
-        <span
-          aria-hidden="true"
-          style={{ clipPath: `inset(0 ${clipPct}% 0 0)` }}
-          className={`pointer-events-none absolute inset-0 inline-flex items-center justify-center bg-rose-600 text-white ${size === 'md' ? 'gap-2' : 'gap-1.5'}`}
-        >
-          {content}
-        </span>
-      </button>
-    </div>
+        {content}
+      </span>
+    </button>
   );
 };

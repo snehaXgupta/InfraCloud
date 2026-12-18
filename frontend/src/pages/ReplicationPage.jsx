@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { GitBranch, Plus, RefreshCw, LifeBuoy, ArrowRight, AlertTriangle } from 'lucide-react';
+import { GitBranch, Plus, RefreshCw, LifeBuoy, Trash2, ArrowRight, AlertTriangle } from 'lucide-react';
 import { Button } from '../components/common/Button';
-import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
+import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { OperationModal } from '../components/servers/OperationModal';
@@ -42,6 +42,7 @@ export const ReplicationPage = () => {
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState({ primaryServerId: '', replicaServerId: '', kind: 'postgres', lagWarnSeconds: 60, lagCritSeconds: 300 });
   const [runFor, setRunFor] = useState(null); // { server, type, relationshipId }
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const load = async () => {
     try {
@@ -124,14 +125,14 @@ export const ReplicationPage = () => {
                 </>
               )}
               {MANAGERS.includes(user?.role) && (
-                <HoldToDeleteButton
+                <Button
                   size="xs"
                   variant="outline"
-                  onConfirm={() => remove(rel)}
-                  title="Hold 5s to stop tracking replication"
+                  onClick={() => setDeleteTarget(rel)}
+                  leftIcon={<Trash2 className="w-3 h-3" />}
                 >
                   Remove
-                </HoldToDeleteButton>
+                </Button>
               )}
             </div>
           </div>
@@ -240,6 +241,21 @@ export const ReplicationPage = () => {
           onOperationCompleted={load}
         />
       )}
+
+      <ConfirmDeleteModal
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Remove Replication Tracking"
+        confirmLabel="Remove"
+        message={
+          deleteTarget ? (
+            <>
+              Stop tracking <strong className="text-slate-900 dark:text-white">{deleteTarget.primary?.name} → {deleteTarget.replica?.name}</strong>? The servers themselves are not changed.
+            </>
+          ) : null
+        }
+        onConfirm={() => remove(deleteTarget)}
+      />
     </div>
   );
 };

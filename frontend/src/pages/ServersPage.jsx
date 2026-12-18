@@ -8,10 +8,12 @@ import {
   List,
   RefreshCw,
   ExternalLink,
+  Trash2,
 } from 'lucide-react';
 import { DropletCard, isServerActive } from '../components/servers/DropletCard';
 import { AddServerModal } from '../components/servers/AddServerModal';
 import { EditServerModal } from '../components/servers/EditServerModal';
+import { DeleteServerModal } from '../components/servers/DeleteServerModal';
 import { ResizeServerModal } from '../components/servers/ResizeServerModal';
 import { OperationModal } from '../components/servers/OperationModal';
 import { RestartServerModal } from '../components/servers/RestartServerModal';
@@ -30,23 +32,11 @@ export const ServersPage = () => {
   const [viewMode, setViewMode] = useState('grid'); // Default to droplet cards view as requested!
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editTargetServer, setEditTargetServer] = useState(null);
+  const [deleteTargetServer, setDeleteTargetServer] = useState(null);
   const [resizeTargetServer, setResizeTargetServer] = useState(null);
   const [opTargetServer, setOpTargetServer] = useState(null);
   const [restartTargetServer, setRestartTargetServer] = useState(null);
   const { success, error: showError } = useToast();
-
-  const handleDeleteServer = async (srv) => {
-    if (!srv?._id) return;
-    try {
-      const res = await api.delete(`/servers/${srv._id}`);
-      if (res.data?.success) {
-        success(`Droplet '${srv.name}' destroyed successfully`);
-        fetchServers();
-      }
-    } catch (err) {
-      showError(err.response?.data?.error || 'Failed to destroy server');
-    }
-  };
 
   const fetchServers = async (showToast = false) => {
     try {
@@ -200,7 +190,7 @@ export const ServersPage = () => {
               onRestart={(srv) => setRestartTargetServer(srv)}
               onResize={(srv) => setResizeTargetServer(srv)}
               onEdit={(srv) => setEditTargetServer(srv)}
-              onDelete={handleDeleteServer}
+              onDelete={(srv) => setDeleteTargetServer(srv)}
             />
           ))}
         </div>
@@ -295,6 +285,14 @@ export const ServersPage = () => {
                           >
                             Open
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTargetServer(s)}
+                            title="Delete Droplet"
+                            className="p-1.5 rounded bg-slate-100 dark:bg-[#141414] border border-slate-200 dark:border-[#262626] hover:bg-rose-50 dark:hover:bg-rose-950/20 hover:border-rose-300 dark:hover:border-rose-900/50 text-slate-400 dark:text-[#666] hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -324,6 +322,13 @@ export const ServersPage = () => {
         server={editTargetServer}
         onClose={() => setEditTargetServer(null)}
         onServerUpdated={() => fetchServers()}
+      />
+
+      <DeleteServerModal
+        isOpen={!!deleteTargetServer}
+        server={deleteTargetServer}
+        onClose={() => setDeleteTargetServer(null)}
+        onServerDeleted={() => fetchServers()}
       />
 
       <ResizeServerModal

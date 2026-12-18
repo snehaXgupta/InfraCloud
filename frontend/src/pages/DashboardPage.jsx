@@ -15,6 +15,7 @@ import {
 import { DropletCard } from '../components/servers/DropletCard';
 import { AddServerModal } from '../components/servers/AddServerModal';
 import { EditServerModal } from '../components/servers/EditServerModal';
+import { DeleteServerModal } from '../components/servers/DeleteServerModal';
 import { OperationModal } from '../components/servers/OperationModal';
 import { RestartServerModal } from '../components/servers/RestartServerModal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
@@ -33,20 +34,8 @@ export const DashboardPage = () => {
   const [selectedServerForOp, setSelectedServerForOp] = useState(null);
   const [restartTargetServer, setRestartTargetServer] = useState(null);
   const [editTargetServer, setEditTargetServer] = useState(null);
+  const [deleteTargetServer, setDeleteTargetServer] = useState(null);
   const { success, error: showError } = useToast();
-
-  const handleDeleteServer = async (srv) => {
-    if (!srv?._id) return;
-    try {
-      const res = await api.delete(`/servers/${srv._id}`);
-      if (res.data?.success) {
-        success(`Droplet '${srv.name}' destroyed successfully`);
-        fetchDashboardData();
-      }
-    } catch (err) {
-      showError(err.response?.data?.error || 'Failed to destroy server');
-    }
-  };
 
   const fetchDashboardData = async (showToastNotice = false) => {
     try {
@@ -282,7 +271,7 @@ export const DashboardPage = () => {
                     onOpen={() => navigate(`/servers/${s._id}`)}
                     onRestart={(srv) => setRestartTargetServer(srv)}
                     onEdit={(srv) => setEditTargetServer(srv)}
-                    onDelete={handleDeleteServer}
+                    onDelete={(srv) => setDeleteTargetServer(srv)}
                   />
                 ))}
               </div>
@@ -346,6 +335,13 @@ export const DashboardPage = () => {
         server={editTargetServer}
         onClose={() => setEditTargetServer(null)}
         onServerUpdated={() => fetchDashboardData()}
+      />
+
+      <DeleteServerModal
+        isOpen={!!deleteTargetServer}
+        server={deleteTargetServer}
+        onClose={() => setDeleteTargetServer(null)}
+        onServerDeleted={() => fetchDashboardData()}
       />
 
       <RestartServerModal

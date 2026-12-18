@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Plug, RefreshCw, Link2, Plus } from 'lucide-react';
+import { Plug, RefreshCw, Link2, Trash2, Plus } from 'lucide-react';
 import { Button } from '../components/common/Button';
-import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
+import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
@@ -129,6 +129,7 @@ export const IntegrationsPage = () => {
   const [addOpen, setAddOpen] = useState(false);
   const [form, setForm] = useState({ name: '', provider: 'DigitalOcean', apiKey: '', clientId: '' });
   const [linking, setLinking] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [busy, setBusy] = useState(null);
 
   const load = async () => {
@@ -230,14 +231,14 @@ export const IntegrationsPage = () => {
                     Sync prices
                   </Button>
                 )}
-                <HoldToDeleteButton
+                <Button
                   size="xs"
                   variant="danger"
-                  onConfirm={() => act(i, 'delete')}
-                  title={`Hold 5s to delete "${i.name}"`}
+                  onClick={() => setDeleteTarget(i)}
+                  leftIcon={<Trash2 className="w-3 h-3" />}
                 >
                   Delete
-                </HoldToDeleteButton>
+                </Button>
               </>
             )}
           </div>
@@ -306,6 +307,21 @@ export const IntegrationsPage = () => {
           }}
         />
       )}
+
+      <ConfirmDeleteModal
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete Integration"
+        confirmLabel="Delete Integration"
+        message={
+          deleteTarget ? (
+            <>
+              Are you sure you want to delete <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>? Its API key is removed and {deleteTarget.linkedServers} server(s) will be unlinked.
+            </>
+          ) : null
+        }
+        onConfirm={() => act(deleteTarget, 'delete')}
+      />
     </div>
   );
 };

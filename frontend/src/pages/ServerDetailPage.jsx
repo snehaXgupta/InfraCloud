@@ -27,6 +27,7 @@ import {
   Zap,
   ExternalLink,
   Plus,
+  Trash2,
   Shield,
   Code,
   FileCode,
@@ -46,7 +47,7 @@ import {
 } from 'recharts';
 import { Badge, ServerStatusBadge, SeverityBadge, ProviderBadge } from '../components/common/Badge';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
+import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
 import { OperationModal, StatusBadge, postCheckTone } from '../components/servers/OperationModal';
 import { ResizeServerModal } from '../components/servers/ResizeServerModal';
@@ -154,6 +155,7 @@ const ServerDetailContent = () => {
   const [comingSoonModal, setComingSoonModal] = useState(null);
   const [isAddSiteModalOpen, setIsAddSiteModalOpen] = useState(false);
   const [selectedVhostConfig, setSelectedVhostConfig] = useState(null);
+  const [deleteTargetSite, setDeleteTargetSite] = useState(null);
   const [isSwitchingEngine, setIsSwitchingEngine] = useState(false);
   const [siteSearchQuery, setSiteSearchQuery] = useState('');
   const [newSiteData, setNewSiteData] = useState({
@@ -1258,13 +1260,14 @@ const ServerDetailContent = () => {
                                     <FileCode className="w-3.5 h-3.5" />
                                   </button>
                                   {site._id && (
-                                    <HoldToDeleteButton
-                                      size="icon"
-                                      variant="subtle"
-                                      iconOnly
-                                      onConfirm={() => handleDeleteWebsite(site._id, site.domain)}
-                                      title={`Hold 5s to remove ${site.domain}`}
-                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeleteTargetSite(site)}
+                                      className="p-1 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20 rounded transition-colors cursor-pointer"
+                                      title={`Remove ${site.domain}`}
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
                                   )}
                                 </div>
                               </td>
@@ -1530,6 +1533,21 @@ const ServerDetailContent = () => {
           }
           fetchServerDetails();
         }}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={!!deleteTargetSite}
+        onClose={() => setDeleteTargetSite(null)}
+        title="Remove Hosted Website"
+        confirmLabel="Remove Website"
+        message={
+          deleteTargetSite ? (
+            <>
+              Are you sure you want to remove <strong className="text-slate-900 dark:text-white font-mono">{deleteTargetSite.domain}</strong> from this server?
+            </>
+          ) : null
+        }
+        onConfirm={() => handleDeleteWebsite(deleteTargetSite._id, deleteTargetSite.domain)}
       />
 
       {/* Resize & Capacity Modal */}

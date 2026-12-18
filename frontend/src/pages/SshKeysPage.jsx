@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   KeyRound,
   Plus,
+  Trash2,
   Copy,
   Link2,
   Server,
@@ -10,7 +11,7 @@ import {
 } from 'lucide-react';
 import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
-import { HoldToDeleteButton } from '../components/common/HoldToDeleteButton';
+import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { Badge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner, EmptyState } from '../components/common/LoadingSpinner';
@@ -46,6 +47,7 @@ export const SshKeysPage = () => {
   const [attachServerId, setAttachServerId] = useState('');
   const [attachUsername, setAttachUsername] = useState('root');
   const [attachPort, setAttachPort] = useState(22);
+  const [deleteTargetKey, setDeleteTargetKey] = useState(null);
 
   const loadData = async () => {
     try {
@@ -237,14 +239,14 @@ export const SshKeysPage = () => {
                     <Button size="xs" variant="secondary" onClick={() => openAttachModal(k)} leftIcon={<Link2 className="w-3 h-3" />}>
                       Attach to Server
                     </Button>
-                    <HoldToDeleteButton
+                    <Button
                       size="xs"
                       variant="danger"
-                      onConfirm={() => handleDelete(k)}
-                      title={`Hold 5s to delete SSH key '${k.name}'`}
+                      onClick={() => setDeleteTargetKey(k)}
+                      leftIcon={<Trash2 className="w-3 h-3" />}
                     >
                       Delete
-                    </HoldToDeleteButton>
+                    </Button>
                   </>
                 )}
               </div>
@@ -419,6 +421,21 @@ export const SshKeysPage = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        isOpen={!!deleteTargetKey}
+        onClose={() => setDeleteTargetKey(null)}
+        title="Delete SSH Key"
+        confirmLabel="Delete SSH Key"
+        message={
+          deleteTargetKey ? (
+            <>
+              Are you sure you want to delete SSH key <strong className="text-slate-900 dark:text-white font-mono">{deleteTargetKey.name}</strong>? Any linked servers will stop using it.
+            </>
+          ) : null
+        }
+        onConfirm={() => handleDelete(deleteTargetKey)}
+      />
     </div>
   );
 };
