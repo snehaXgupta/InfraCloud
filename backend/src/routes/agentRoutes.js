@@ -248,8 +248,32 @@ router.post('/heartbeat', requireAgentToken, async (req, res) => {
         ...req.body.webServer,
       });
     }
-    if (Array.isArray(req.body?.websites) && req.body.websites.length > 0) {
-      server.set('websites', req.body.websites);
+    if (Array.isArray(req.body?.websites)) {
+      const discovered = req.body.websites
+        .filter((w) => w && w.domain)
+        .map((w) => ({
+          domain: String(w.domain).trim().toLowerCase(),
+          serverEngine: w.serverEngine || 'Nginx',
+          port: Number(w.port) || (w.ssl ? 443 : 80),
+          ssl: Boolean(w.ssl),
+          sslProvider: w.sslProvider || (w.ssl ? "Let's Encrypt" : 'None'),
+          sslExpiry: w.sslExpiry ? new Date(w.sslExpiry) : undefined,
+          rootPath: w.rootPath || '/var/www/html',
+          proxyPass: w.proxyPass || undefined,
+          phpVersion: w.phpVersion || undefined,
+          status: w.status || 'Active',
+          httpStatus: Number(w.httpStatus) || 200,
+          source: 'agent',
+        }));
+      const discoveredDomains = new Set(discovered.map((d) => d.domain));
+      const isLegacyDummy = (w) =>
+        w?.sslProvider === "Let's Encrypt (Auto-renewing)" ||
+        w?.proxyPass === 'None (Default Static/HTML)';
+      // Keep user-created manual sites (unless overwritten by live discovery), drop stale agent & legacy dummy rows
+      const keptManual = (server.websites || [])
+        .map((w) => (typeof w.toObject === 'function' ? w.toObject() : w))
+        .filter((w) => w.source !== 'agent' && !isLegacyDummy(w) && !discoveredDomains.has(String(w.domain || '').toLowerCase()));
+      server.set('websites', [...discovered, ...keptManual]);
     }
 
     await server.save();

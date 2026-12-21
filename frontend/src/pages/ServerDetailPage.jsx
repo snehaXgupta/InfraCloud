@@ -1239,7 +1239,7 @@ const ServerDetailContent = () => {
 
                               <td className="px-4 py-3.5">
                                 <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-[#1a1a1a] text-slate-700 dark:text-slate-300 text-[10px] font-mono">
-                                  {site.phpVersion || 'Node.js 20 LTS'}
+                                  {site.phpVersion || '—'}
                                 </span>
                               </td>
 

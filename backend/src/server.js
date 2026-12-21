@@ -159,6 +159,22 @@ startCostIngestion();
 
 // Provider plan prices (synced daily from provider APIs) and the resize job runner
 loadSyncedPlans().catch((err) => console.error('[Plan Catalog]', err.message));
+// Remove legacy pre-fix placeholder websites so only real discovered or manually added sites remain
+require('./models/Server')
+  .updateMany(
+    {},
+    {
+      $pull: {
+        websites: {
+          $or: [
+            { sslProvider: "Let's Encrypt (Auto-renewing)" },
+            { proxyPass: 'None (Default Static/HTML)' },
+          ],
+        },
+      },
+    }
+  )
+  .catch(() => {});
 startPlanSync();
 startResizeWorker();
 // Approval expiry, unpicked jobs and timeouts for agent operations (§8)

@@ -13,6 +13,10 @@ const { clientFilter, serverScopeFilter } = require('../middleware/scope');
 const { rateFor, CURRENCY } = require('../services/costService');
 const { escapeRegex, pickFields } = require('../middleware/security');
 
+const isDummyWebsite = (w) =>
+  w?.sslProvider === "Let's Encrypt (Auto-renewing)" ||
+  w?.proxyPass === 'None (Default Static/HTML)';
+
 // @desc    Get all servers with optional query filters
 // @route   GET /api/servers
 // @access  Private
@@ -44,10 +48,14 @@ const getServers = async (req, res, next) => {
       .sort({ updatedAt: -1 });
 
     // Same monthly rate the Costs page uses, so cards and cost reports always agree
-    const data = servers.map((s) => ({
-      ...s.toJSON(),
-      monthlyCost: { ...rateFor(s), currency: s.cost?.currency || CURRENCY },
-    }));
+    const data = servers.map((s) => {
+      const obj = s.toJSON();
+      return {
+        ...obj,
+        websites: Array.isArray(obj.websites) ? obj.websites.filter((w) => !isDummyWebsite(w)) : [],
+        monthlyCost: { ...rateFor(s), currency: s.cost?.currency || CURRENCY },
+      };
+    });
 
     res.json({
       success: true,
@@ -125,7 +133,7 @@ const getServerById = async (req, res, next) => {
         : [];
 
     const activeProcesses = [];
-    const websites = Array.isArray(server.websites) ? server.websites : [];
+    const websites = Array.isArray(server.websites) ? server.websites.filter((w) => !isDummyWebsite(w)) : [];
     const webServer = server.webServer?.type ? server.webServer : null;
 
     res.json({

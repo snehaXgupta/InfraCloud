@@ -167,6 +167,7 @@ const serverSchema = new mongoose.Schema(
         phpVersion: { type: String },
         status: { type: String, enum: ['Active', 'Suspended', 'Error'], default: 'Active' },
         httpStatus: { type: Number, default: 200 },
+        source: { type: String, enum: ['manual', 'agent'], default: 'manual' },
       },
     ],
   },

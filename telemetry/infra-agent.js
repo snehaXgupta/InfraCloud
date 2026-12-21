@@ -16,7 +16,7 @@
  */
 'use strict';
 
-const AGENT_VERSION = '2.6.2';
+const AGENT_VERSION = '2.7.0';
 
 const os = require('os');
 const fs = require('fs');
@@ -239,17 +239,109 @@ function collectTelemetry() {
 let webDiscoveryCache = null;
 let lastWebDiscovery = 0;
 
+function collectCertbotDomains() {
+  const certMap = new Map();
+  if (!IS_LINUX) return certMap;
+
+  try {
+    const out = execSync('certbot certificates 2>/dev/null', { timeout: 5000, encoding: 'utf-8' });
+    const blocks = out.split(/(?=Certificate Name:\s)/i);
+    for (const block of blocks) {
+      const domMatch = block.match(/Domains:\s*([^\r\n]+)/i);
+      const expMatch = block.match(/Expiry Date:\s*([^\r\n(]+)/i);
+      if (!domMatch) continue;
+      let expiry = null;
+      if (expMatch) {
+        const parsed = new Date(expMatch[1].trim());
+        if (!Number.isNaN(parsed.getTime())) expiry = parsed.toISOString();
+      }
+      const domains = domMatch[1].trim().split(/\s+/).filter(Boolean);
+      for (const raw of domains) {
+        const domain = raw.replace(/^\*\./, '').toLowerCase();
+        if (!domain || domain === 'localhost') continue;
+        certMap.set(domain, {
+          domain: raw.toLowerCase(),
+          ssl: true,
+          sslProvider: "Let's Encrypt (Certbot)",
+          sslExpiry: expiry,
+        });
+      }
+    }
+  } catch (e) {}
+
+  // Fallback: inspect /etc/letsencrypt/live/* with openssl if certbot CLI wasn't available
+  if (certMap.size === 0) {
+    try {
+      const liveDir = '/etc/letsencrypt/live';
+      if (fs.existsSync(liveDir)) {
+        for (const entry of fs.readdirSync(liveDir)) {
+          if (entry === 'README') continue;
+          const certPath = path.join(liveDir, entry, 'fullchain.pem');
+          if (!fs.existsSync(certPath)) continue;
+          let expiry = null;
+          let domains = [entry];
+          try {
+            const info = execSync(`openssl x509 -in "${certPath}" -noout -enddate -ext subjectAltName 2>/dev/null`, {
+              timeout: 2000,
+              encoding: 'utf-8',
+            });
+            const endMatch = info.match(/notAfter=([^\r\n]+)/i);
+            if (endMatch) {
+              const parsed = new Date(endMatch[1].trim());
+              if (!Number.isNaN(parsed.getTime())) expiry = parsed.toISOString();
+            }
+            const sanMatches = [...info.matchAll(/DNS:([^\s,]+)/g)].map((m) => m[1].trim().toLowerCase());
+            if (sanMatches.length > 0) domains = sanMatches;
+          } catch (e) {}
+          for (const d of domains) {
+            const key = d.replace(/^\*\./, '').toLowerCase();
+            if (!key || key === 'localhost') continue;
+            certMap.set(key, {
+              domain: d,
+              ssl: true,
+              sslProvider: "Let's Encrypt (Certbot)",
+              sslExpiry: expiry,
+            });
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  return certMap;
+}
+
+function extractBraceBlocks(text, keywordRegex) {
+  const blocks = [];
+  let match;
+  while ((match = keywordRegex.exec(text)) !== null) {
+    let idx = match.index + match[0].length;
+    let depth = 1;
+    const start = idx;
+    while (idx < text.length && depth > 0) {
+      if (text[idx] === '{') depth++;
+      else if (text[idx] === '}') depth--;
+      idx++;
+    }
+    if (depth === 0) blocks.push(text.slice(start, idx - 1));
+  }
+  return blocks;
+}
+
 function detectWebServerAndSites() {
-  if (webDiscoveryCache && Date.now() - lastWebDiscovery < 60000) {
+  if (webDiscoveryCache && Date.now() - lastWebDiscovery < 20000) {
     return webDiscoveryCache;
   }
 
   let hasNginx = false;
   let hasApache = false;
+  let hasCaddy = false;
   let nginxVer = '';
   let apacheVer = '';
+  let caddyVer = '';
   let nginxActive = false;
   let apacheActive = false;
+  let caddyActive = false;
 
   if (IS_LINUX) {
     try {
@@ -287,6 +379,19 @@ function detectWebServerAndSites() {
       const r = execSync('systemctl is-active apache2 2>/dev/null || systemctl is-active httpd 2>/dev/null', { timeout: 1500, encoding: 'utf-8' }).trim();
       if (r === 'active') apacheActive = true;
     } catch (e) {}
+
+    try {
+      const r = execSync('caddy version 2>/dev/null', { timeout: 1500, encoding: 'utf-8' }).trim();
+      if (r) {
+        caddyVer = r.split(/\s+/)[0];
+        hasCaddy = true;
+      }
+    } catch (e) {}
+
+    try {
+      const r = execSync('systemctl is-active caddy 2>/dev/null', { timeout: 1500, encoding: 'utf-8' }).trim();
+      if (r === 'active') caddyActive = true;
+    } catch (e) {}
   }
 
   let type = 'None';
@@ -299,28 +404,49 @@ function detectWebServerAndSites() {
     version = `${nginxVer || 'nginx'} + ${apacheVer || 'apache'}`;
     status = 'active (running)';
     configPath = '/etc/nginx/nginx.conf & /etc/apache2/apache2.conf';
-  } else if (nginxActive || (hasNginx && !hasApache)) {
+  } else if (nginxActive || (hasNginx && !hasApache && !caddyActive)) {
     type = 'Nginx';
-    version = nginxVer || 'nginx/1.24.0';
+    version = nginxVer || 'nginx';
     status = nginxActive ? 'active (running)' : 'installed (stopped)';
     configPath = '/etc/nginx/nginx.conf';
-  } else if (apacheActive || (hasApache && !hasNginx)) {
+  } else if (apacheActive || (hasApache && !hasNginx && !caddyActive)) {
     type = 'Apache';
     version = apacheVer || 'Apache/2.4';
     status = apacheActive ? 'active (running)' : 'installed (stopped)';
     configPath = '/etc/apache2/apache2.conf';
+  } else if (caddyActive || hasCaddy) {
+    type = 'Caddy';
+    version = caddyVer || 'Caddy';
+    status = caddyActive ? 'active (running)' : 'installed (stopped)';
+    configPath = '/etc/caddy/Caddyfile';
   }
 
+  const certMap = collectCertbotDomains();
   const sites = [];
-  const addSite = (domain, engine, port, ssl, rootPath, proxyPass) => {
-    if (!domain || domain === '_' || domain === 'localhost' || domain === 'default') return;
-    if (sites.some((s) => s.domain === domain)) return;
+  const addSite = (domain, engine, port, ssl, rootPath, proxyPass, extraCert) => {
+    const clean = String(domain || '').trim().replace(/^["']|["']$/g, '').toLowerCase();
+    if (!clean || clean === '_' || clean === 'localhost' || clean === 'default' || clean.startsWith('$')) return;
+    const certInfo = extraCert || certMap.get(clean.replace(/^\*\./, ''));
+    const hasSsl = Boolean(ssl || certInfo);
+    const existing = sites.find((s) => s.domain === clean);
+    if (existing) {
+      if (hasSsl && !existing.ssl) {
+        existing.ssl = true;
+        existing.port = port || 443;
+        existing.sslProvider = certInfo?.sslProvider || existing.sslProvider || "Let's Encrypt";
+        existing.sslExpiry = certInfo?.sslExpiry || existing.sslExpiry;
+      }
+      if (proxyPass && !existing.proxyPass) existing.proxyPass = proxyPass;
+      if (rootPath && existing.rootPath === '/var/www/html') existing.rootPath = rootPath;
+      return;
+    }
     sites.push({
-      domain,
+      domain: clean,
       serverEngine: engine,
-      port: port || (ssl ? 443 : 80),
-      ssl: !!ssl,
-      sslProvider: ssl ? "Let's Encrypt" : 'None',
+      port: port || (hasSsl ? 443 : 80),
+      ssl: hasSsl,
+      sslProvider: hasSsl ? (certInfo?.sslProvider || 'TLS Certificate') : 'None',
+      sslExpiry: certInfo?.sslExpiry || undefined,
       rootPath: rootPath || '/var/www/html',
       proxyPass: proxyPass || undefined,
       status: 'Active',
@@ -329,46 +455,109 @@ function detectWebServerAndSites() {
   };
 
   if (IS_LINUX) {
-    // Check Nginx sites
-    for (const dir of ['/etc/nginx/sites-enabled', '/etc/nginx/conf.d']) {
+    // 1. Parse full active Nginx configuration (`nginx -T` includes all files/symlinks)
+    let nginxConfigs = [];
+    if (hasNginx) {
       try {
-        if (fs.existsSync(dir)) {
-          for (const f of fs.readdirSync(dir)) {
-            try {
-              const content = fs.readFileSync(path.join(dir, f), 'utf-8');
-              const serverNameMatch = content.match(/server_name\s+([^;]+);/);
-              const sslMatch = content.includes('ssl_certificate') || content.includes('listen 443') || content.includes('ssl;');
-              const proxyMatch = content.match(/proxy_pass\s+([^;]+);/);
-              const rootMatch = content.match(/root\s+([^;]+);/);
-              if (serverNameMatch) {
-                const domains = serverNameMatch[1].trim().split(/\s+/);
-                for (const d of domains) {
-                  addSite(d, 'Nginx', sslMatch ? 443 : 80, sslMatch, rootMatch?.[1]?.trim(), proxyMatch?.[1]?.trim());
-                }
-              }
-            } catch (e) {}
+        const dumped = execSync('nginx -T 2>/dev/null', { timeout: 4000, encoding: 'utf-8', maxBuffer: 4 * 1024 * 1024 });
+        if (dumped && dumped.includes('server_name')) nginxConfigs = [dumped];
+      } catch (e) {}
+    }
+    if (nginxConfigs.length === 0) {
+      for (const dir of ['/etc/nginx/sites-enabled', '/etc/nginx/conf.d']) {
+        try {
+          if (fs.existsSync(dir)) {
+            for (const f of fs.readdirSync(dir)) {
+              try {
+                nginxConfigs.push(fs.readFileSync(path.join(dir, f), 'utf-8'));
+              } catch (e) {}
+            }
           }
+        } catch (e) {}
+      }
+    }
+
+    for (const cfg of nginxConfigs) {
+      const serverBlocks = extractBraceBlocks(cfg, /\bserver\s*\{/g);
+      for (const block of serverBlocks) {
+        const cleanBlock = block.replace(/^\s*#.*$/gm, '');
+        const serverNameMatch = cleanBlock.match(/\bserver_name\s+([^;]+);/);
+        if (!serverNameMatch) continue;
+        const sslMatch = /\bssl_certificate\b/.test(cleanBlock) || /\blisten\s+[^;]*443\b/.test(cleanBlock);
+        const listenMatch = cleanBlock.match(/\blisten\s+(?:[\d.]+:|\[::\]:)?(\d+)/);
+        const proxyMatch = cleanBlock.match(/\bproxy_pass\s+([^;]+);/);
+        const rootMatch = cleanBlock.match(/\broot\s+([^;]+);/);
+        const port = listenMatch ? Number(listenMatch[1]) : (sslMatch ? 443 : 80);
+        const domains = serverNameMatch[1].trim().split(/\s+/);
+        for (const d of domains) {
+          addSite(d, 'Nginx', port, sslMatch, rootMatch?.[1]?.trim(), proxyMatch?.[1]?.trim());
+        }
+      }
+    }
+
+    // 2. Parse Apache VirtualHost blocks
+    for (const dir of ['/etc/apache2/sites-enabled', '/etc/httpd/conf.d', '/etc/httpd/sites-enabled']) {
+      try {
+        if (!fs.existsSync(dir)) continue;
+        for (const f of fs.readdirSync(dir)) {
+          try {
+            const content = fs.readFileSync(path.join(dir, f), 'utf-8').replace(/^\s*#.*$/gm, '');
+            const vhosts = [...content.matchAll(/<VirtualHost\s+([^>]+)>([\s\S]*?)<\/VirtualHost>/gi)];
+            const blocks = vhosts.length > 0 ? vhosts.map((m) => ({ head: m[1], body: m[2] })) : [{ head: '', body: content }];
+            for (const { head, body } of blocks) {
+              const serverNameMatch = body.match(/^\s*ServerName\s+([^\r\n#]+)/im);
+              const aliasMatch = body.match(/^\s*ServerAlias\s+([^\r\n#]+)/im);
+              const sslMatch = /SSLEngine\s+on/i.test(body) || /:443\b/.test(head);
+              const rootMatch = body.match(/^\s*DocumentRoot\s+([^\r\n#]+)/im);
+              const proxyMatch = body.match(/^\s*ProxyPass\s+\S+\s+([^\r\n#\s]+)/im);
+              const port = /:(\d+)/.test(head) ? Number(head.match(/:(\d+)/)[1]) : (sslMatch ? 443 : 80);
+              const names = [
+                ...(serverNameMatch ? serverNameMatch[1].trim().split(/\s+/) : []),
+                ...(aliasMatch ? aliasMatch[1].trim().split(/\s+/) : []),
+              ];
+              for (const d of names) {
+                addSite(d, 'Apache', port, sslMatch, rootMatch?.[1]?.trim(), proxyMatch?.[1]?.trim());
+              }
+            }
+          } catch (e) {}
         }
       } catch (e) {}
     }
 
-    // Check Apache sites
-    for (const dir of ['/etc/apache2/sites-enabled', '/etc/httpd/conf.d']) {
-      try {
-        if (fs.existsSync(dir)) {
-          for (const f of fs.readdirSync(dir)) {
-            try {
-              const content = fs.readFileSync(path.join(dir, f), 'utf-8');
-              const serverNameMatch = content.match(/ServerName\s+([^\r\n]+)/i);
-              const sslMatch = content.includes('SSLEngine on') || content.includes(':443');
-              const rootMatch = content.match(/DocumentRoot\s+([^\r\n]+)/i);
-              if (serverNameMatch) {
-                addSite(serverNameMatch[1].trim(), 'Apache', sslMatch ? 443 : 80, sslMatch, rootMatch?.[1]?.trim());
-              }
-            } catch (e) {}
+    // 3. Parse Caddyfile if present
+    try {
+      if (fs.existsSync('/etc/caddy/Caddyfile')) {
+        const caddyCfg = fs.readFileSync('/etc/caddy/Caddyfile', 'utf-8').replace(/^\s*#.*$/gm, '');
+        const siteRegex = /^([a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?::\d+)?)\s*\{/gm;
+        let cm;
+        while ((cm = siteRegex.exec(caddyCfg)) !== null) {
+          const domain = cm[1].split(':')[0];
+          let idx = cm.index + cm[0].length;
+          let depth = 1;
+          const start = idx;
+          while (idx < caddyCfg.length && depth > 0) {
+            if (caddyCfg[idx] === '{') depth++;
+            else if (caddyCfg[idx] === '}') depth--;
+            idx++;
           }
+          const block = caddyCfg.slice(start, idx - 1);
+          const proxyMatch = block.match(/reverse_proxy\s+([^\s\r\n]+)/);
+          addSite(domain, 'Caddy', 443, true, '/var/www/html', proxyMatch?.[1]?.trim());
         }
-      } catch (e) {}
+      }
+    } catch (e) {}
+
+    // 4. Include any Certbot-issued domains not matched in parsed web server files
+    for (const [, certInfo] of certMap.entries()) {
+      addSite(
+        certInfo.domain,
+        type !== 'None' ? type : 'Nginx',
+        443,
+        true,
+        '/var/www/html',
+        undefined,
+        certInfo
+      );
     }
   }
 
@@ -727,7 +916,7 @@ async function heartbeat() {
   const payload = collectTelemetry();
   const webInfo = detectWebServerAndSites();
   if (webInfo?.webServer) payload.webServer = webInfo.webServer;
-  if (webInfo?.websites?.length) payload.websites = webInfo.websites;
+  if (Array.isArray(webInfo?.websites)) payload.websites = webInfo.websites;
   if (replicationResults.length) payload.replication = replicationResults;
   try {
     const r = await postJson('/api/agent/heartbeat', payload);
