@@ -4,8 +4,12 @@ const SshKey = require('../models/SshKey');
 const Client = require('../models/Client');
 const Server = require('../models/Server');
 const { seal } = require('../services/secretBox');
-const { clientFilter, isGlobal, canAccessServer } = require('../middleware/scope');
+const { allowedClientIds, canAccessServer } = require('../middleware/scope');
 const { logAudit } = require('../services/auditService');
+
+const directClientScope = (user) => ({ clientId: { $in: user?.assignedClients || [] } });
+const isDirectClientMember = (user, clientId) =>
+  clientId != null && allowedClientIds(user).includes(String(clientId));
 
 const fingerprintOf = (keyText) =>
   `SHA256:${crypto.createHash('sha256').update(String(keyText || '').trim()).digest('base64').replace(/=+$/, '')}`;
@@ -18,18 +22,18 @@ const detectAlgorithm = (privateKey = '', publicKey = '') => {
   return 'openssh';
 };
 
-// @desc    List SSH keys within caller's client scope (never returns private key material)
+// @desc    List SSH keys within caller's direct workspace scope only (hidden from SuperAdmin/Platform Admin)
 // @route   GET /api/ssh-keys
 // @access  Private
 const listSshKeys = async (req, res, next) => {
   try {
-    const filter = { ...clientFilter(req) };
-    const keys = await SshKey.find(filter)
+    const scope = directClientScope(req.user);
+    const keys = await SshKey.find(scope)
       .populate('clientId', 'name')
       .populate('createdBy', 'name email')
       .sort({ createdAt: -1 });
 
-    const servers = await Server.find(clientFilter(req)).select('name sshConfig.sshKeyId').lean();
+    const servers = await Server.find(scope).select('name sshConfig.sshKeyId').lean();
     const data = keys.map((k) => {
       const obj = k.toJSON();
       obj.linkedServers = servers
@@ -61,13 +65,19 @@ const createSshKey = async (req, res, next) => {
     } = req.body;
 
     if (!clientId) {
-      const accessible = isGlobal(req.user)
-        ? await Client.find({}).sort({ createdAt: 1 }).limit(1)
-        : await Client.find({ _id: { $in: req.user.assignedClients || [] } }).limit(1);
+      const accessible = await Client.find({ _id: { $in: req.user.assignedClients || [] } }).limit(1);
       if (accessible.length === 0) {
-        return res.status(400).json({ success: false, error: 'Create or assign a Client before adding an SSH key' });
+        return res.status(403).json({
+          success: false,
+          error: 'SSH keys belong privately to a Client workspace. Assign a workspace or log in as a Client Admin.',
+        });
       }
       clientId = accessible[0]._id;
+    } else if (!isDirectClientMember(req.user, clientId)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Client SSH keys are private to that workspace and cannot be accessed or created by SuperAdmin.',
+      });
     }
 
     const cleanName = String(name || '').trim();

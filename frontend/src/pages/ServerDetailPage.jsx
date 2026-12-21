@@ -156,7 +156,6 @@ const ServerDetailContent = () => {
   const [isAddSiteModalOpen, setIsAddSiteModalOpen] = useState(false);
   const [selectedVhostConfig, setSelectedVhostConfig] = useState(null);
   const [deleteTargetSite, setDeleteTargetSite] = useState(null);
-  const [isSwitchingEngine, setIsSwitchingEngine] = useState(false);
   const [siteSearchQuery, setSiteSearchQuery] = useState('');
   const [newSiteData, setNewSiteData] = useState({
     domain: '',
@@ -205,35 +204,6 @@ const ServerDetailContent = () => {
       }
     } catch (err) {
       showError('Failed to remove website');
-    }
-  };
-
-  const handleSwitchEngine = async (newType) => {
-    try {
-      setIsSwitchingEngine(true);
-      const res = await api.put(`/servers/${id}/web-server`, {
-        type: newType,
-        version:
-          newType === 'Nginx'
-            ? 'nginx/1.24.0 (Ubuntu)'
-            : newType === 'Apache'
-            ? 'Apache/2.4.52 (Ubuntu)'
-            : 'Nginx/1.24.0 (SSL Proxy) + Apache/2.4.52',
-        configPath:
-          newType === 'Nginx'
-            ? '/etc/nginx/nginx.conf'
-            : newType === 'Apache'
-            ? '/etc/apache2/apache2.conf'
-            : '/etc/nginx/nginx.conf & /etc/apache2/apache2.conf',
-      });
-      if (res.data?.success) {
-        success(`Active web server switched to ${newType}`);
-        fetchServerDetails();
-      }
-    } catch (err) {
-      showError('Failed to update web server engine');
-    } finally {
-      setIsSwitchingEngine(false);
     }
   };
 
@@ -767,6 +737,7 @@ const ServerDetailContent = () => {
                 strokeWidth={1.5}
                 fillOpacity={1}
                 fill="url(#chartGradient)"
+                connectNulls={false}
                 isAnimationActive={false}
               />
             </AreaChart>
@@ -1036,14 +1007,14 @@ const ServerDetailContent = () => {
           {/* Tab: Hosted Websites & Web Services */}
           {activeTab === 'websites' && (
             <div className="space-y-6">
-              {/* Web Server Engine Detection Banner (Nginx vs Apache) */}
+              {/* Web Server Engine Banner (Read-only, detected from host) */}
               <div className="rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] p-5 space-y-4 shadow-sm">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <Globe className="w-4 h-4 text-emerald-500" />
                       <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                        Web Server Engine
+                        Detected Web Server
                       </h3>
                       {(server.webServer?.type === 'Apache' || server.systemInsights?.webServer?.type === 'Apache') ? (
                         <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-bold uppercase bg-amber-500/10 text-amber-500 border border-amber-500/30 flex items-center gap-1.5">
@@ -1053,7 +1024,16 @@ const ServerDetailContent = () => {
                       ) : (server.webServer?.type?.includes('Reverse Proxy') || server.systemInsights?.webServer?.type?.includes('Reverse Proxy')) ? (
                         <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-bold uppercase bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 flex items-center gap-1.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
-                          Nginx + Apache (Hybrid Proxy)
+                          Nginx + Apache (Reverse Proxy)
+                        </span>
+                      ) : (server.webServer?.type === 'Caddy') ? (
+                        <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-bold uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          Caddy Web Server
+                        </span>
+                      ) : (!server.webServer?.type || server.webServer?.type === 'None') ? (
+                        <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-bold uppercase bg-slate-100 dark:bg-[#1a1a1a] text-slate-500 border border-slate-300 dark:border-slate-700">
+                          Not Detected
                         </span>
                       ) : (
                         <span className="px-2.5 py-0.5 rounded text-[11px] font-mono font-bold uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 flex items-center gap-1.5">
@@ -1062,30 +1042,6 @@ const ServerDetailContent = () => {
                         </span>
                       )}
                     </div>
-                  </div>
-
-                  {/* Engine Quick Switcher */}
-                  <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-[#141414] p-1 rounded-lg border border-slate-200 dark:border-[#222222] text-xs">
-                    <span className="text-[10px] uppercase font-mono text-slate-400 dark:text-[#777777] px-2 font-medium">
-                      Engine:
-                    </span>
-                    {['Nginx', 'Apache', 'Nginx + Apache (Reverse Proxy)'].map((eng) => {
-                      const isCurrent = (server.webServer?.type || server.systemInsights?.webServer?.type || 'Nginx') === eng;
-                      return (
-                        <button
-                          key={eng}
-                          disabled={isSwitchingEngine}
-                          onClick={() => handleSwitchEngine(eng)}
-                          className={`px-2.5 py-1 rounded text-xs transition-colors cursor-pointer ${
-                            isCurrent
-                              ? 'bg-white dark:bg-[#252525] text-slate-900 dark:text-white font-semibold shadow-xs'
-                              : 'text-slate-500 dark:text-[#888888] hover:text-black dark:hover:text-white'
-                          }`}
-                        >
-                          {eng === 'Nginx + Apache (Reverse Proxy)' ? 'Hybrid Proxy' : eng}
-                        </button>
-                      );
-                    })}
                   </div>
                 </div>
 

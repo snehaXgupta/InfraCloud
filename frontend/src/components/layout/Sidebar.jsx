@@ -37,7 +37,7 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
     { name: 'Droplets', to: '/servers', icon: Server, module: 'servers' },
     { name: 'Sites', to: '/sites', icon: Globe, module: 'servers' },
     { name: 'Spaces', to: '/spaces', icon: Database, module: 'servers' },
-    { name: 'SSH Keys', to: '/ssh-keys', icon: KeyRound, module: 'terminal' },
+    { name: 'SSH Keys', to: '/ssh-keys', icon: KeyRound, module: 'terminal', hideForSuperAdmin: true },
     { name: 'Projects', to: '/projects', icon: FolderGit2, module: 'servers' },
     { name: 'Users', to: '/users', icon: Users, roles: [ADMIN, 'Client Admin'], module: 'users' },
     { name: 'Operations', to: '/operations', icon: Workflow, roles: [ADMIN, DEVOPS, 'Project Admin', 'Client Admin', 'Auditor'], module: 'operations' },
@@ -82,6 +82,7 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
       {/* Main Navigation Links */}
       <div className="flex-1 px-2.5 py-3 space-y-0.5 overflow-y-auto">
         {navigation.filter((item) => {
+          if (item.hideForSuperAdmin && isGlobalUser && !(user?.assignedClients?.length > 0)) return false;
           if (user?.role === ADMIN && !user?.customPermissions?.[item.module]) return true;
           if (user?.effectivePermissions && item.module) {
             if (user.effectivePermissions[item.module] === false) return false;

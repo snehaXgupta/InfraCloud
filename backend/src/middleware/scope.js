@@ -103,12 +103,16 @@ const notFound = (res) => res.status(404).json({ success: false, error: 'Resourc
  */
 const requireScope = (type, pickId = (req) => req.params.id) => async (req, res, next) => {
   try {
-    if (isGlobal(req.user)) return next();
+    // Client SSH keys stay private to explicit workspace members even for global Platform Admin / Auditor
+    if (isGlobal(req.user) && type !== 'sshKey') return next();
     const id = pickId(req);
     if (!id) return next(); // nothing to check; controller validates required fields
     if (!mongoose.isValidObjectId(id)) return notFound(res);
     const resolved = await resolvers[type](id);
-    if (!resolved || !canAccessClient(req.user, resolved.clientId)) return notFound(res);
+    const hasAccess = type === 'sshKey'
+      ? resolved?.clientId != null && allowedClientIds(req.user).includes(resolved.clientId.toString())
+      : resolved && canAccessClient(req.user, resolved.clientId);
+    if (!resolved || !hasAccess) return notFound(res);
     if (resolved.serverId && hasServerRestriction(req.user)) {
       if (!allowedServerIds(req.user).includes(resolved.serverId.toString())) {
         return notFound(res);

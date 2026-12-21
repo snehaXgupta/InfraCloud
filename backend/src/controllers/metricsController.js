@@ -29,6 +29,47 @@ const queryHeartbeatSamples = async (serverId, timeRange) => {
   const last = rows[rows.length - 1];
   const isStale = Date.now() - new Date(last.createdAt).getTime() > 60 * 1000;
 
+  const fmtLabel = (d) =>
+    d.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: ['5m', '15m'].includes(timeRange) ? '2-digit' : undefined,
+    });
+
+  // Insert null break markers whenever telemetry stops for >25s (e.g. during a reboot)
+  const series = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const d = new Date(r.createdAt);
+    if (i > 0) {
+      const prevMs = new Date(rows[i - 1].createdAt).getTime();
+      const gapMs = d.getTime() - prevMs;
+      if (gapMs > 25 * 1000) {
+        const mid = new Date(prevMs + Math.floor(gapMs / 2));
+        series.push({
+          timestamp: mid.toISOString(),
+          label: fmtLabel(mid),
+          cpu: null,
+          memory: null,
+          disk: null,
+          networkIn: null,
+          networkOut: null,
+          load1: null,
+        });
+      }
+    }
+    series.push({
+      timestamp: d.toISOString(),
+      label: fmtLabel(d),
+      cpu: r.cpu,
+      memory: r.memory,
+      disk: r.disk,
+      networkIn: r.networkIn,
+      networkOut: r.networkOut,
+      load1: r.load1,
+    });
+  }
+
   return {
     lastSampleAt: last.createdAt,
     isStale,
@@ -40,23 +81,7 @@ const queryHeartbeatSamples = async (serverId, timeRange) => {
       networkIn: last.networkIn,
       networkOut: last.networkOut,
     },
-    series: rows.map((r) => {
-      const d = new Date(r.createdAt);
-      return {
-        timestamp: d.toISOString(),
-        label: d.toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: ['5m', '15m'].includes(timeRange) ? '2-digit' : undefined,
-        }),
-        cpu: r.cpu,
-        memory: r.memory,
-        disk: r.disk,
-        networkIn: r.networkIn,
-        networkOut: r.networkOut,
-        load1: r.load1,
-      };
-    }),
+    series,
   };
 };
 

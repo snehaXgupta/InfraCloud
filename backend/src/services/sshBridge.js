@@ -115,13 +115,15 @@ function initSSHBridge(httpServer) {
         return ws.close(4001, 'Server required');
       }
 
-      // 3. Resolve SSH key from vault (explicit sshKeyId or server's linked sshConfig.sshKeyId)
+      // 3. Resolve SSH key from vault (only when user is an explicit member of that Client workspace — hidden from SuperAdmin)
       let vaultKeyCreds = null;
       let vaultKeyMeta = null;
       const targetKeyId = customSshKeyId || serverNode?.sshConfig?.sshKeyId;
       if (targetKeyId && mongoose.isValidObjectId(targetKeyId)) {
         const keyDoc = await SshKey.findById(targetKeyId);
-        if (keyDoc && canAccessClient(user, keyDoc.clientId)) {
+        const isDirectWorkspaceMember =
+          keyDoc && (user?.assignedClients || []).map(String).includes(String(keyDoc.clientId));
+        if (keyDoc && isDirectWorkspaceMember) {
           try {
             vaultKeyCreds = JSON.parse(open(keyDoc.credentials));
             vaultKeyMeta = keyDoc;

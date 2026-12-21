@@ -23,7 +23,8 @@ import { copyToClipboardSafe } from '../services/clipboard';
 export const SshKeysPage = () => {
   const { user } = useAuth();
   const { success, error: showError } = useToast();
-  const canManage = ['Platform Admin', 'DevOps / Infrastructure', 'Project Admin', 'Client Admin'].includes(user?.role);
+  const isSuperAdmin = ['Platform Admin', 'Auditor'].includes(user?.role) && !(user?.assignedClients?.length > 0);
+  const canManage = !isSuperAdmin && ['Platform Admin', 'DevOps / Infrastructure', 'Project Admin', 'Client Admin'].includes(user?.role);
 
   const [keys, setKeys] = useState([]);
   const [clients, setClients] = useState([]);
@@ -177,7 +178,13 @@ export const SshKeysPage = () => {
         )}
       </div>
 
-      {isLoading ? (
+      {isSuperAdmin ? (
+        <EmptyState
+          icon={KeyRound}
+          title="Client SSH Keys Are Private"
+          description="SSH private keys belong exclusively to each client workspace and are hidden from SuperAdmin."
+        />
+      ) : isLoading ? (
         <LoadingSpinner fullPage label="Loading encrypted SSH keys..." />
       ) : keys.length === 0 ? (
         <EmptyState

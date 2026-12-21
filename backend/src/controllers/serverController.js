@@ -9,7 +9,7 @@ const Integration = require('../models/Integration');
 const User = require('../models/User');
 const { seal, open } = require('../services/secretBox');
 const { logAudit } = require('../services/auditService');
-const { clientFilter, serverScopeFilter } = require('../middleware/scope');
+const { clientFilter, serverScopeFilter, isGlobal, allowedClientIds } = require('../middleware/scope');
 const { rateFor, CURRENCY } = require('../services/costService');
 const { escapeRegex, pickFields } = require('../middleware/security');
 
@@ -47,9 +47,14 @@ const getServers = async (req, res, next) => {
       .populate('environmentId', 'name type')
       .sort({ updatedAt: -1 });
 
+    const isDirectMember = (cid) => allowedClientIds(req.user).includes(String(cid || ''));
+
     // Same monthly rate the Costs page uses, so cards and cost reports always agree
     const data = servers.map((s) => {
       const obj = s.toJSON();
+      if (isGlobal(req.user) && !isDirectMember(obj.clientId?._id || obj.clientId) && obj.sshConfig) {
+        delete obj.sshConfig.sshKeyId;
+      }
       return {
         ...obj,
         websites: Array.isArray(obj.websites) ? obj.websites.filter((w) => !isDummyWebsite(w)) : [],
@@ -136,10 +141,19 @@ const getServerById = async (req, res, next) => {
     const websites = Array.isArray(server.websites) ? server.websites.filter((w) => !isDummyWebsite(w)) : [];
     const webServer = server.webServer?.type ? server.webServer : null;
 
+    const serverObj = server.toObject();
+    if (
+      isGlobal(req.user) &&
+      !allowedClientIds(req.user).includes(String(server.clientId?._id || server.clientId || '')) &&
+      serverObj.sshConfig
+    ) {
+      delete serverObj.sshConfig.sshKeyId;
+    }
+
     res.json({
       success: true,
       data: {
-        ...server.toObject(),
+        ...serverObj,
         webServer,
         websites,
         alerts,
