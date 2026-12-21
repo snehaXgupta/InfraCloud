@@ -19,6 +19,7 @@ import {
   Plug,
   GitBranch,
   KeyRound,
+  Globe,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -32,6 +33,7 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
     { name: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
     { name: 'Clients', to: '/clients', icon: Building2, module: 'servers' },
     { name: 'Droplets', to: '/servers', icon: Server, module: 'servers' },
+    { name: 'Sites', to: '/sites', icon: Globe, module: 'servers' },
     { name: 'Spaces', to: '/spaces', icon: Database, module: 'servers' },
     { name: 'SSH Keys', to: '/ssh-keys', icon: KeyRound, module: 'terminal' },
     { name: 'Projects', to: '/projects', icon: FolderGit2, module: 'servers' },

@@ -11,21 +11,32 @@ import {
   Layers,
   ArrowRight,
   ExternalLink,
+  Edit2,
+  Trash2,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { Badge, ServerStatusBadge, ProviderBadge } from '../components/common/Badge';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { Modal } from '../components/common/Modal';
+import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
+import { ClientFormModal } from '../components/clients/ClientFormModal';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
 
 export const ClientDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canDelete = user?.role === 'Platform Admin';
+  const canEdit = ['Platform Admin', 'Client Admin'].includes(user?.role);
+
   const [client, setClient] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAddProjectOpen, setIsAddProjectOpen] = useState(false);
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [projectForm, setProjectForm] = useState({
     name: '',
     description: '',
@@ -73,6 +84,19 @@ export const ClientDetailPage = () => {
     }
   };
 
+  const handleDeleteClient = async () => {
+    if (!client?._id) return;
+    try {
+      const res = await api.delete(`/clients/${client._id}`);
+      if (res.data?.success) {
+        success(`Client '${client.name}' deleted successfully`);
+        navigate('/clients');
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Failed to delete client');
+    }
+  };
+
   if (isLoading && !client) {
     return <LoadingSpinner fullPage label="Loading client hierarchy..." />;
   }
@@ -91,7 +115,7 @@ export const ClientDetailPage = () => {
   return (
     <div className="space-y-6">
       {/* Top Breadcrumb & Actions */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           onClick={() => navigate('/clients')}
           className="flex items-center gap-2 text-xs text-slate-400 hover:text-white transition-colors"
@@ -100,14 +124,36 @@ export const ClientDetailPage = () => {
           <span>Back to All Clients</span>
         </button>
 
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => setIsAddProjectOpen(true)}
-          leftIcon={<Plus className="w-4 h-4" />}
-        >
-          Add Project to Client
-        </Button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {canEdit && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsEditOpen(true)}
+              leftIcon={<Edit2 className="w-3.5 h-3.5" />}
+            >
+              Edit Client
+            </Button>
+          )}
+          {canDelete && (
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => setIsDeleteOpen(true)}
+              leftIcon={<Trash2 className="w-3.5 h-3.5" />}
+            >
+              Delete Client
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setIsAddProjectOpen(true)}
+            leftIcon={<Plus className="w-4 h-4" />}
+          >
+            Add Project to Client
+          </Button>
+        </div>
       </div>
 
       {/* Client Overview Header Card */}
@@ -283,6 +329,32 @@ export const ClientDetailPage = () => {
           </div>
         </form>
       </Modal>
+
+      <ClientFormModal
+        isOpen={isEditOpen}
+        client={client}
+        onClose={() => setIsEditOpen(false)}
+        onSaved={() => fetchClientDetails()}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={isDeleteOpen}
+        onClose={() => setIsDeleteOpen(false)}
+        title="Delete Client Account"
+        confirmLabel="Delete Client"
+        message={
+          <>
+            Are you sure you want to permanently delete client{' '}
+            <strong className="text-slate-900 dark:text-white">{client.name}</strong>?
+            {(client.servers?.length || 0) > 0 && (
+              <span className="block mt-2 text-amber-600 dark:text-amber-400 font-medium">
+                This client still has {client.servers.length} server(s). Remove or reassign them before deleting.
+              </span>
+            )}
+          </>
+        }
+        onConfirm={handleDeleteClient}
+      />
     </div>
   );
 };

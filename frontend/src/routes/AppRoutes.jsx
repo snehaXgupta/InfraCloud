@@ -13,6 +13,8 @@ import { ProjectsPage } from '../pages/ProjectsPage';
 import { ProjectDetailPage } from '../pages/ProjectDetailPage';
 import { ServersPage } from '../pages/ServersPage';
 import { ServerDetailPage } from '../pages/ServerDetailPage';
+import { SitesPage } from '../pages/SitesPage';
+import { SiteDetailPage } from '../pages/SiteDetailPage';
 import { AlertsPage } from '../pages/AlertsPage';
 import { OperationsPage } from '../pages/OperationsPage';
 import { AuditLogsPage } from '../pages/AuditLogsPage';
@@ -49,6 +51,8 @@ export const AppRoutes = () => {
         <Route path="/projects/:id" element={<ProjectDetailPage />} />
         <Route path="/servers" element={<ServersPage />} />
         <Route path="/servers/:id" element={<ServerDetailPage />} />
+        <Route path="/sites" element={<SitesPage />} />
+        <Route path="/sites/:serverId/:siteId" element={<SiteDetailPage />} />
         <Route path="/spaces" element={<SpacesPage />} />
         <Route path="/ssh-keys" element={<SshKeysPage />} />
         <Route path="/alerts" element={<AlertsPage />} />

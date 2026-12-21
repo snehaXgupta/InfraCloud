@@ -18,7 +18,7 @@ router.route('/')
 
 router.route('/:id')
   .get(requireScope('client'), getClientById)
-  .put(authorize(R.ADMIN), updateClient)
+  .put(requireScope('client'), authorize(R.ADMIN, R.CLIENT_ADMIN), updateClient)
   .delete(authorize(R.ADMIN), deleteClient);
 
 module.exports = router;

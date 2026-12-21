@@ -9,31 +9,31 @@ import {
   Search,
   ExternalLink,
   Mail,
-  FileText,
   Trash2,
+  Edit2,
 } from 'lucide-react';
-import { Card, CardHeader, CardBody } from '../components/common/Card';
+import { Card } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
-import { Modal } from '../components/common/Modal';
+import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
+import { ClientFormModal } from '../components/clients/ClientFormModal';
 import { LoadingSpinner, EmptyState } from '../components/common/LoadingSpinner';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
+import { useAuth } from '../context/AuthContext';
 
 export const ClientsPage = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canCreateDelete = user?.role === 'Platform Admin';
+  const canEdit = ['Platform Admin', 'Client Admin'].includes(user?.role);
+
   const [clients, setClients] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [formData, setFormData] = useState({
-    name: '',
-    description: '',
-    contactEmail: '',
-    tier: 'Enterprise',
-    sla: '99.95% High Availability',
-  });
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [editTarget, setEditTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const { success, error: showError } = useToast();
 
   const fetchClients = async () => {
@@ -53,23 +53,16 @@ export const ClientsPage = () => {
     fetchClients();
   }, []);
 
-  const handleCreateClient = async (e) => {
-    e.preventDefault();
-    if (!formData.name) return;
-    setIsSubmitting(true);
-
+  const handleDeleteClient = async (client) => {
+    if (!client?._id) return;
     try {
-      const res = await api.post('/clients', formData);
+      const res = await api.delete(`/clients/${client._id}`);
       if (res.data?.success) {
-        success(`Client '${formData.name}' created successfully`);
-        setIsCreateOpen(false);
-        setFormData({ name: '', description: '', contactEmail: '', tier: 'Enterprise', sla: '99.95% High Availability' });
+        success(`Client '${client.name}' deleted successfully`);
         fetchClients();
       }
     } catch (err) {
-      showError(err.response?.data?.error || 'Failed to create client');
-    } finally {
-      setIsSubmitting(false);
+      showError(err.response?.data?.error || 'Failed to delete client');
     }
   };
 
@@ -91,9 +84,11 @@ export const ClientsPage = () => {
           </h1>
         </div>
 
-        <Button variant="primary" size="sm" onClick={() => setIsCreateOpen(true)} leftIcon={<Plus className="w-4 h-4" />}>
-          Add New Client
-        </Button>
+        {canCreateDelete && (
+          <Button variant="primary" size="sm" onClick={() => setIsCreateOpen(true)} leftIcon={<Plus className="w-4 h-4" />}>
+            Add New Client
+          </Button>
+        )}
       </div>
 
       {/* Search and Filters */}
@@ -165,87 +160,71 @@ export const ClientsPage = () => {
                   </div>
                 </div>
 
-                <span className="text-xs text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white font-medium flex items-center gap-1 transition-colors">
-                  View Scoped Tree <ExternalLink className="w-3 h-3" />
-                </span>
+                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setEditTarget(client)}
+                      title="Edit Client"
+                      className="p-1.5 rounded-md bg-slate-100 dark:bg-[#111111] border border-slate-200 dark:border-[#222222] hover:border-slate-400 dark:hover:border-[#444444] text-slate-500 dark:text-[#888888] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  {canCreateDelete && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(client)}
+                      title="Delete Client"
+                      className="p-1.5 rounded-md bg-slate-100 dark:bg-[#111111] border border-slate-200 dark:border-[#222222] hover:bg-rose-50 dark:hover:bg-[#200808] hover:border-rose-300 dark:hover:border-rose-900/60 text-slate-400 dark:text-[#666666] hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <Link
+                    to={`/clients/${client._id}`}
+                    className="text-xs text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white font-medium flex items-center gap-1 ml-1 transition-colors"
+                  >
+                    View Scoped Tree <ExternalLink className="w-3 h-3" />
+                  </Link>
+                </div>
               </div>
             </Card>
           ))}
         </div>
       )}
 
-      {/* Create Client Modal */}
-      <Modal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} title="Create New Client Account">
-        <form onSubmit={handleCreateClient} className="space-y-4">
-          <div>
-            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Client Organization Name *</label>
-            <input
-              type="text"
-              required
-              placeholder="e.g. Apex Global Systems"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
-            />
-          </div>
+      {/* Create / Edit Client Modal */}
+      <ClientFormModal
+        isOpen={isCreateOpen || !!editTarget}
+        client={editTarget}
+        onClose={() => {
+          setIsCreateOpen(false);
+          setEditTarget(null);
+        }}
+        onSaved={() => fetchClients()}
+      />
 
-          <div>
-            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Technical Contact Email</label>
-            <input
-              type="email"
-              placeholder="ops@clientdomain.com"
-              value={formData.contactEmail}
-              onChange={(e) => setFormData({ ...formData, contactEmail: e.target.value })}
-              className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">SLA Level</label>
-              <input
-                type="text"
-                value={formData.sla}
-                onChange={(e) => setFormData({ ...formData, sla: e.target.value })}
-                className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Subscription Tier</label>
-              <select
-                value={formData.tier}
-                onChange={(e) => setFormData({ ...formData, tier: e.target.value })}
-                className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
-              >
-                <option value="Enterprise">Enterprise</option>
-                <option value="Business">Business</option>
-                <option value="Startup">Startup</option>
-                <option value="Internal">Internal</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Description & Purpose</label>
-            <textarea
-              rows={3}
-              placeholder="Brief description of the client's business domain..."
-              value={formData.description}
-              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
-            />
-          </div>
-
-          <div className="flex justify-end gap-3 pt-3 border-t border-slate-200 dark:border-[#1f1f1f]">
-            <Button variant="outline" onClick={() => setIsCreateOpen(false)} disabled={isSubmitting}>
-              Cancel
-            </Button>
-            <Button type="submit" isLoading={isSubmitting} leftIcon={<Plus className="w-4 h-4" />}>
-              Create Client
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      <ConfirmDeleteModal
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete Client Account"
+        confirmLabel="Delete Client"
+        message={
+          deleteTarget ? (
+            <>
+              Are you sure you want to permanently delete client{' '}
+              <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong>?
+              {(deleteTarget.serverCount || 0) > 0 && (
+                <span className="block mt-2 text-amber-600 dark:text-amber-400 font-medium">
+                  This client still has {deleteTarget.serverCount} server(s). Remove or reassign them before deleting.
+                </span>
+              )}
+            </>
+          ) : null
+        }
+        onConfirm={() => handleDeleteClient(deleteTarget)}
+      />
     </div>
   );
 };
