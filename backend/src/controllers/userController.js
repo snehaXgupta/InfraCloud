@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const Client = require('../models/Client');
 const Server = require('../models/Server');
@@ -39,12 +40,24 @@ const isTenantAdmin = (user) => user?.role === R.CLIENT_ADMIN;
 const getUsers = async (req, res, next) => {
   try {
     const roleMatrix = await getAllRolePermissions();
+    const callerClientIds = allowedClientIds(req.user);
+    const { clientId } = req.query;
+
+    if (clientId && !mongoose.isValidObjectId(clientId)) {
+      return res.status(400).json({ success: false, error: 'Invalid clientId' });
+    }
+    if (clientId && isTenantAdmin(req.user) && !callerClientIds.includes(String(clientId))) {
+      return res.status(404).json({ success: false, error: 'Client not found' });
+    }
+
     const filter = isTenantAdmin(req.user)
       ? {
           role: { $nin: GLOBAL_ROLES },
-          assignedClients: { $in: req.user.assignedClients || [] },
+          assignedClients: clientId || { $in: req.user.assignedClients || [] },
         }
-      : {};
+      : clientId
+        ? { role: { $nin: GLOBAL_ROLES }, assignedClients: clientId }
+        : {};
 
     const users = await User.find(filter).select('-passwordHash').sort({ createdAt: -1 });
 

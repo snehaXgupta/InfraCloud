@@ -92,13 +92,29 @@ export const SitesPage = () => {
     return rows;
   }, [servers]);
 
+  const DEFAULT_CLOUDS = ['Azure', 'DigitalOcean', 'AWS', 'GCP', 'Vultr', 'Hetzner', 'On-Premise'];
+  const DEFAULT_ENGINES = ['Nginx', 'Apache', 'Caddy', 'Node.js'];
+
   const providers = useMemo(
-    () => Array.from(new Set(allSites.map((s) => s.provider).filter(Boolean))),
-    [allSites]
+    () =>
+      Array.from(
+        new Set([
+          ...DEFAULT_CLOUDS,
+          ...servers.map((s) => s.provider).filter(Boolean),
+          ...allSites.map((s) => s.provider).filter(Boolean),
+        ])
+      ),
+    [servers, allSites]
   );
 
   const engines = useMemo(
-    () => Array.from(new Set(allSites.map((s) => s.serverEngine || 'Nginx').filter(Boolean))),
+    () =>
+      Array.from(
+        new Set([
+          ...DEFAULT_ENGINES,
+          ...allSites.map((s) => s.serverEngine || 'Nginx').filter(Boolean),
+        ])
+      ),
     [allSites]
   );
 

@@ -29,9 +29,11 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
   // `roles` hides links a role can't use (the API enforces the same rules)
   const ADMIN = 'Platform Admin';
   const DEVOPS = 'DevOps / Infrastructure';
+  const isGlobalUser = [ADMIN, 'Auditor'].includes(user?.role);
+  const singleWorkspaceId = !isGlobalUser && user?.assignedClients?.length === 1 ? user.assignedClients[0] : null;
   const navigation = [
     { name: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
-    { name: 'Clients', to: '/clients', icon: Building2, module: 'servers' },
+    { name: isGlobalUser ? 'Clients' : 'Workspace', to: singleWorkspaceId ? `/clients/${singleWorkspaceId}` : '/clients', icon: Building2, module: 'servers' },
     { name: 'Droplets', to: '/servers', icon: Server, module: 'servers' },
     { name: 'Sites', to: '/sites', icon: Globe, module: 'servers' },
     { name: 'Spaces', to: '/spaces', icon: Database, module: 'servers' },
@@ -121,7 +123,9 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
       <div className="p-3 border-t border-slate-200 dark:border-[#1f1f1f]">
         <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-slate-50 dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] text-[11px] text-slate-600 dark:text-[#888888]">
           <ShieldCheck className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300" />
-          <span className="font-medium text-slate-700 dark:text-slate-300">Admin session</span>
+          <span className="font-medium text-slate-700 dark:text-slate-300 truncate">
+            {isGlobalUser ? 'Admin session' : 'Workspace session'}
+          </span>
         </div>
       </div>
     </aside>

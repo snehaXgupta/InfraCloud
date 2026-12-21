@@ -20,7 +20,7 @@ const inputCls =
 /**
  * Shared Create / Edit modal for Client organizations.
  */
-export const ClientFormModal = ({ isOpen, client = null, onClose, onSaved }) => {
+export const ClientFormModal = ({ isOpen, client = null, entityLabel = 'Client', onClose, onSaved }) => {
   const isEdit = Boolean(client?._id);
   const [formData, setFormData] = useState(INITIAL_FORM);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -51,12 +51,12 @@ export const ClientFormModal = ({ isOpen, client = null, onClose, onSaved }) => 
         ? await api.put(`/clients/${client._id}`, formData)
         : await api.post('/clients', formData);
       if (res.data?.success) {
-        success(`Client '${formData.name.trim()}' ${isEdit ? 'updated' : 'created'} successfully`);
+        success(`${entityLabel} '${formData.name.trim()}' ${isEdit ? 'updated' : 'created'} successfully`);
         onSaved?.(res.data.data);
         onClose();
       }
     } catch (err) {
-      showError(err.response?.data?.error || `Failed to ${isEdit ? 'update' : 'create'} client`);
+      showError(err.response?.data?.error || `Failed to ${isEdit ? 'update' : 'create'} ${entityLabel.toLowerCase()}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -66,11 +66,11 @@ export const ClientFormModal = ({ isOpen, client = null, onClose, onSaved }) => 
     <Modal
       isOpen={isOpen}
       onClose={() => !isSubmitting && onClose?.()}
-      title={isEdit ? `Edit Client: ${client?.name}` : 'Create New Client Account'}
+      title={isEdit ? `Edit ${entityLabel}: ${client?.name}` : `Create New ${entityLabel} Account`}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Client Organization Name *</label>
+          <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">{entityLabel} Organization Name *</label>
           <input
             type="text"
             required
@@ -148,7 +148,7 @@ export const ClientFormModal = ({ isOpen, client = null, onClose, onSaved }) => 
             Cancel
           </Button>
           <Button type="submit" isLoading={isSubmitting} leftIcon={isEdit ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}>
-            {isEdit ? 'Save Changes' : 'Create Client'}
+            {isEdit ? 'Save Changes' : `Create ${entityLabel}`}
           </Button>
         </div>
       </form>

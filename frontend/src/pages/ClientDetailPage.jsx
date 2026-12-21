@@ -13,6 +13,7 @@ import {
   ExternalLink,
   Edit2,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Button } from '../components/common/Button';
@@ -21,6 +22,7 @@ import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { Modal } from '../components/common/Modal';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { ClientFormModal } from '../components/clients/ClientFormModal';
+import { ClientMemberModal } from '../components/clients/ClientMemberModal';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
 import { useAuth } from '../context/AuthContext';
@@ -29,14 +31,18 @@ export const ClientDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const isGlobalUser = ['Platform Admin', 'Auditor'].includes(user?.role);
+  const entityLabel = isGlobalUser ? 'Client' : 'Workspace';
   const canDelete = user?.role === 'Platform Admin';
   const canEdit = ['Platform Admin', 'Client Admin'].includes(user?.role);
 
   const [client, setClient] = useState(null);
+  const [members, setMembers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAddProjectOpen, setIsAddProjectOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const [memberModalState, setMemberModalState] = useState({ open: false, member: null });
   const [projectForm, setProjectForm] = useState({
     name: '',
     description: '',
@@ -59,9 +65,22 @@ export const ClientDetailPage = () => {
     }
   };
 
+  const fetchMembers = async () => {
+    if (!canEdit) return;
+    try {
+      const res = await api.get(`/users?clientId=${id}`);
+      if (res.data?.success) {
+        setMembers(res.data.data || []);
+      }
+    } catch (_) {
+      setMembers([]);
+    }
+  };
+
   useEffect(() => {
     fetchClientDetails();
-  }, [id]);
+    fetchMembers();
+  }, [id, canEdit]);
 
   const handleCreateProject = async (e) => {
     e.preventDefault();
@@ -98,15 +117,15 @@ export const ClientDetailPage = () => {
   };
 
   if (isLoading && !client) {
-    return <LoadingSpinner fullPage label="Loading client hierarchy..." />;
+    return <LoadingSpinner fullPage label={`Loading ${entityLabel.toLowerCase()} hierarchy...`} />;
   }
 
   if (!client) {
     return (
       <div className="p-8 text-center">
-        <h2 className="text-lg font-bold text-white">Client not found</h2>
+        <h2 className="text-lg font-bold text-white">{entityLabel} not found</h2>
         <Button className="mt-4" onClick={() => navigate('/clients')}>
-          Back to Clients
+          Back to {isGlobalUser ? 'Clients' : 'Workspace'}
         </Button>
       </div>
     );
@@ -117,11 +136,11 @@ export const ClientDetailPage = () => {
       {/* Top Breadcrumb & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
-          onClick={() => navigate('/clients')}
-          className="flex items-center gap-2 text-xs text-slate-400 hover:text-white transition-colors"
+          onClick={() => navigate(isGlobalUser || (user?.assignedClients?.length || 0) > 1 ? '/clients' : '/dashboard')}
+          className="flex items-center gap-2 text-xs text-slate-400 hover:text-white transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to All Clients</span>
+          <span>{isGlobalUser ? 'Back to All Clients' : (user?.assignedClients?.length || 0) > 1 ? 'Back to Workspaces' : 'Back to Dashboard'}</span>
         </button>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -132,7 +151,7 @@ export const ClientDetailPage = () => {
               onClick={() => setIsEditOpen(true)}
               leftIcon={<Edit2 className="w-3.5 h-3.5" />}
             >
-              Edit Client
+              Edit {entityLabel}
             </Button>
           )}
           {canDelete && (
@@ -151,17 +170,19 @@ export const ClientDetailPage = () => {
             onClick={() => setIsAddProjectOpen(true)}
             leftIcon={<Plus className="w-4 h-4" />}
           >
-            Add Project to Client
+            Add Project to {entityLabel}
           </Button>
         </div>
       </div>
 
-      {/* Client Overview Header Card */}
+      {/* Overview Header Card */}
       <Card className="p-6">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5">
-              <span className="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-[#888888]">{client.tier} Tenant</span>
+              <span className="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-[#888888]">
+                {client.tier} {entityLabel}
+              </span>
               <Badge variant={client.status === 'active' ? 'healthy' : 'neutral'}>{client.status}</Badge>
             </div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{client.name}</h1>
@@ -273,6 +294,105 @@ export const ClientDetailPage = () => {
         </Card>
       </div>
 
+      {/* Team, Roles & Server Access (Workspace Settings) */}
+      {canEdit && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Users className="w-4 h-4 text-slate-700 dark:text-white" />
+                {entityLabel} Settings · Team, Roles &amp; Server Access ({members.length})
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-[#888888] mt-0.5">
+                Add employees, assign roles, and restrict which servers each login ID can see and manage.
+              </p>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setMemberModalState({ open: true, member: null })}
+              leftIcon={<Plus className="w-4 h-4" />}
+            >
+              Add Employee / Role
+            </Button>
+          </div>
+
+          <Card>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300">
+                <thead className="bg-slate-50 dark:bg-[#050505] text-[11px] uppercase font-mono text-slate-500 dark:text-[#888888] border-b border-slate-200 dark:border-[#1f1f1f]">
+                  <tr>
+                    <th className="px-4 py-3">Employee &amp; Login ID</th>
+                    <th className="px-4 py-3">Role</th>
+                    <th className="px-4 py-3">Associated Servers</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-[#1f1f1f]">
+                  {members.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-slate-500 dark:text-[#888888]">
+                        No employees assigned yet. Click &ldquo;Add Employee / Role&rdquo; to create a scoped login.
+                      </td>
+                    </tr>
+                  ) : (
+                    members.map((m) => {
+                      const serverIds = (m.assignedServers || []).map(String);
+                      const scopedNames = (client.servers || [])
+                        .filter((s) => serverIds.includes(String(s._id)))
+                        .map((s) => s.name);
+                      return (
+                        <tr key={m._id} className="hover:bg-slate-50 dark:hover:bg-[#111111]">
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-900 dark:text-white">{m.name}</div>
+                            <div className="text-[11px] font-mono text-slate-500 dark:text-[#777777]">{m.email}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <Badge variant="info" size="sm">{m.role}</Badge>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11px]">
+                            {serverIds.length === 0 ? (
+                              <span className="text-slate-600 dark:text-slate-300">All {client.servers?.length || 0} {entityLabel.toLowerCase()} servers</span>
+                            ) : (
+                              <div className="flex flex-wrap gap-1">
+                                {scopedNames.map((nm) => (
+                                  <span
+                                    key={nm}
+                                    className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#141414] border border-slate-200 dark:border-[#262626] text-slate-800 dark:text-slate-200"
+                                  >
+                                    {nm}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3">
+                            <Badge variant={m.status === 'active' ? 'healthy' : 'critical'} size="sm">
+                              {m.status}
+                            </Badge>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              onClick={() => setMemberModalState({ open: true, member: m })}
+                              leftIcon={<Edit2 className="w-3 h-3" />}
+                            >
+                              Edit Access
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </div>
+      )}
+
       {/* Add Project Modal */}
       <Modal isOpen={isAddProjectOpen} onClose={() => setIsAddProjectOpen(false)} title={`Add Project to ${client.name}`}>
         <form onSubmit={handleCreateProject} className="space-y-4">
@@ -333,8 +453,19 @@ export const ClientDetailPage = () => {
       <ClientFormModal
         isOpen={isEditOpen}
         client={client}
+        entityLabel={entityLabel}
         onClose={() => setIsEditOpen(false)}
         onSaved={() => fetchClientDetails()}
+      />
+
+      <ClientMemberModal
+        isOpen={memberModalState.open}
+        clientId={client._id}
+        workspaceLabel={entityLabel}
+        servers={client.servers || []}
+        member={memberModalState.member}
+        onClose={() => setMemberModalState({ open: false, member: null })}
+        onSaved={() => fetchMembers()}
       />
 
       <ConfirmDeleteModal
