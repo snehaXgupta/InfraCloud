@@ -96,20 +96,32 @@ const getServerMetrics = async (serverId, timeRange = '1h') => {
     ...Object.values(rangeExprs).map((query) =>
       promGet('/api/v1/query_range', { query, start, end, step }).then((r) => (r[0] ? r[0].values : []))
     ),
+    promGet('/api/v1/query_range', { query: `timestamp(node_boot_time_seconds{server_id="${id}"})`, start, end, step }).then((r) =>
+      r[0] ? r[0].values : []
+    ),
+    promGet('/api/v1/query_range', { query: `node_boot_time_seconds{server_id="${id}"}`, start, end, step }).then((r) =>
+      r[0] ? r[0].values : []
+    ),
   ]);
 
   const keys = Object.keys(rangeExprs);
   const currentValues = rest.slice(0, keys.length);
-  const rangeValues = rest.slice(keys.length);
+  const rangeValues = rest.slice(keys.length, keys.length * 2);
+  const sampleTsValues = rest[keys.length * 2] || [];
+  const bootTimeValues = rest[keys.length * 2 + 1] || [];
+
+  const sampleTsByStep = new Map(sampleTsValues.map(([t, v]) => [Number(t), Number(v)]));
+  const bootByStep = new Map(bootTimeValues.map(([t, v]) => [Number(t), Number(v)]));
+  const hasBootSeries = sampleTsByStep.size > 0;
 
   const current = Object.fromEntries(keys.map((k, i) => [k, round(currentValues[i], k.startsWith('load') ? 2 : 1)]));
   current.uptimeDays = round(uptimeSeconds != null ? uptimeSeconds / 86400 : null);
 
-  // Merge per-metric series into rows keyed by timestamp; missing points stay null so charts show gaps.
+  // Merge per-metric series into rows keyed by timestamp; missing or stale points stay null so charts show gaps.
   const rows = new Map();
   for (let t = start; t <= end; t += step) {
     const date = new Date(t * 1000);
-    rows.set(t, { timestamp: date.toISOString(), label: formatLabel(date, range) });
+    rows.set(t, { _t: t, timestamp: date.toISOString(), label: formatLabel(date, range) });
   }
   keys.forEach((key, i) => {
     for (const [t, v] of rangeValues[i]) {
@@ -117,10 +129,48 @@ const getServerMetrics = async (serverId, timeRange = '1h') => {
       if (row) row[key] = round(Number(v), key.startsWith('load') ? 2 : 1);
     }
   });
-  const series = [...rows.values()].map((row) => {
-    for (const key of keys) if (!(key in row)) row[key] = null;
+
+  let seenSample = false;
+  const baseSeries = [...rows.values()].map((row) => {
+    const sTs = sampleTsByStep.get(row._t);
+    if (sTs != null && Number.isFinite(sTs)) seenSample = true;
+    // On high-res charts (step <= 60s), rate(...[60s]) and lookback-delta bridge brief reboots (~25-35s).
+    // If no fresh scrape arrived within 20s before this step after telemetry started, expose the downtime gap.
+    const isStaleStep = step <= 60 && seenSample && (sTs == null || !Number.isFinite(sTs) || row._t - sTs > 20);
+    for (const key of keys) {
+      if (isStaleStep || !(key in row)) row[key] = null;
+    }
+    if (isStaleStep) row.isRebootGap = true;
+    row._boot = bootByStep.get(row._t) ?? null;
     return row;
   });
+
+  // Also insert an explicit null break whenever kernel boot time shifts between adjacent non-null points.
+  const series = [];
+  let prevValidBoot = null;
+  let hadNullSinceValid = false;
+  for (const row of baseSeries) {
+    const hasValues = row.cpu !== null;
+    if (!hasValues) {
+      hadNullSinceValid = true;
+    } else {
+      if (
+        prevValidBoot != null &&
+        row._boot != null &&
+        !hadNullSinceValid &&
+        Math.abs(row._boot - prevValidBoot) > 15
+      ) {
+        const gapDate = new Date((row._t - Math.max(1, Math.floor(step / 2))) * 1000);
+        const gapPoint = { timestamp: gapDate.toISOString(), label: formatLabel(gapDate, range), isRebootGap: true };
+        for (const key of keys) gapPoint[key] = null;
+        series.push(gapPoint);
+      }
+      if (row._boot != null) prevValidBoot = row._boot;
+      hadNullSinceValid = false;
+    }
+    const { _t, _boot, ...cleanRow } = row;
+    series.push(cleanRow);
+  }
 
   const lastSampleAt = lastSampleTs ? new Date(lastSampleTs * 1000) : null;
   const value = {

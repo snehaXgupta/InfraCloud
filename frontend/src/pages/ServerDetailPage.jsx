@@ -362,18 +362,16 @@ const ServerDetailContent = () => {
           <div className="flex items-center gap-2.5 min-w-0">
             <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900 dark:text-white truncate">{server.name}</h1>
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider border shrink-0 ${
-                isServerActive(server)
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-[10px] font-mono font-bold uppercase tracking-wider border shrink-0 ${isServerActive(server)
                   ? 'bg-[#0f291e] text-[#22c55e] border-[#166534]'
                   : 'bg-slate-100 dark:bg-[#1a1a1a] text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-800'
-              }`}
+                }`}
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  isServerActive(server)
+                className={`w-1.5 h-1.5 rounded-full ${isServerActive(server)
                     ? 'bg-emerald-500 shadow-[0_0_6px_rgba(34,197,94,0.9)] animate-pulse'
                     : 'bg-slate-400 dark:bg-slate-500'
-                }`}
+                  }`}
               />
               {isServerActive(server) ? (server.status === 'warning' ? 'WARNING' : 'HEALTHY') : 'INACTIVE'}
             </span>
@@ -404,11 +402,10 @@ const ServerDetailContent = () => {
             {/* Live Agent / Install Agent Button */}
             <button
               onClick={() => setIsAgentModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                server.agent?.isLiveAgent
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${server.agent?.isLiveAgent
                   ? 'bg-[#0e241b] border-emerald-600/40 hover:bg-[#133326] text-emerald-400'
                   : 'bg-slate-100 dark:bg-[#141414] border-slate-200 dark:border-[#222222] hover:bg-slate-200 dark:hover:bg-[#1f1f1f] text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white'
-              }`}
+                }`}
               title="Host Telemetry Agent"
             >
               <Activity className={`w-3.5 h-3.5 ${server.agent?.isLiveAgent ? 'text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`} />
@@ -656,11 +653,10 @@ const ServerDetailContent = () => {
                 <button
                   key={tab}
                   onClick={() => setActiveMetricTab(tab)}
-                  className={`px-2 py-0.5 rounded transition-colors uppercase ${
-                    activeMetricTab === tab
+                  className={`px-2 py-0.5 rounded transition-colors uppercase ${activeMetricTab === tab
                       ? 'bg-white dark:bg-[#222222] text-slate-900 dark:text-white font-semibold shadow-xs'
                       : 'text-slate-500 dark:text-[#888888] hover:text-black dark:hover:text-white'
-                  }`}
+                    }`}
                 >
                   {tab}
                 </button>
@@ -708,21 +704,25 @@ const ServerDetailContent = () => {
                         ? Math.ceil(dataMax * 1.2)
                         : 10
                       : Number.isFinite(dataMax) && dataMax > 0
-                      ? Math.max(20, Math.ceil(dataMax * 1.2))
-                      : 100,
+                        ? Math.max(20, Math.ceil(dataMax * 1.2))
+                        : 100,
                 ]}
                 tickFormatter={(v) => (activeMetricTab === 'network' ? `${v} Mbps` : `${v}%`)}
               />
               <Tooltip
                 content={({ active, payload, label }) => {
                   if (active && payload && payload.length) {
+                    const point = payload[0]?.payload;
+                    const val = payload[0]?.value;
                     return (
                       <div className="bg-white dark:bg-black border border-slate-200 dark:border-[#222222] px-3 py-2 rounded-lg shadow-sm text-[11px] font-mono">
-                        <p className="text-slate-500 dark:text-[#888888] mb-1">{payload[0]?.payload?.localTooltipTime || payload[0]?.payload?.timestamp || label}</p>
+                        <p className="text-slate-500 dark:text-[#888888] mb-1">{point?.localTooltipTime || point?.timestamp || label}</p>
                         <p className="font-bold text-slate-900 dark:text-white">
-                          {activeMetricTab === 'network'
-                            ? `NET IN : ${payload[0]?.value} Mbps (OUT: ${payload[0]?.payload?.networkOut ?? 0} Mbps)`
-                            : `${activeMetricTab.toUpperCase()} : ${payload[0]?.value}%`}
+                          {val == null || point?.isRebootGap
+                            ? 'System Reboot / Telemetry Gap'
+                            : activeMetricTab === 'network'
+                              ? `NET IN : ${val} Mbps (OUT: ${point?.networkOut ?? 0} Mbps)`
+                              : `${activeMetricTab.toUpperCase()} : ${val}%`}
                         </p>
                       </div>
                     );
@@ -766,11 +766,10 @@ const ServerDetailContent = () => {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`py-3 px-3 text-xs font-medium border-b-2 transition-all whitespace-nowrap cursor-pointer ${
-                activeTab === tab.id
+              className={`py-3 px-3 text-xs font-medium border-b-2 transition-all whitespace-nowrap cursor-pointer ${activeTab === tab.id
                   ? 'border-slate-900 dark:border-white text-slate-900 dark:text-white font-semibold'
                   : 'border-transparent text-slate-500 dark:text-[#888888] hover:text-black dark:hover:text-white'
-              }`}
+                }`}
             >
               {tab.label}
             </button>
@@ -979,9 +978,8 @@ const ServerDetailContent = () => {
 
                     {op.postCheck?.detail && (
                       <div
-                        className={`text-xs ${
-                          { green: 'text-emerald-400', amber: 'text-amber-400', red: 'text-rose-400' }[postCheckTone(op.postCheck)]
-                        }`}
+                        className={`text-xs ${{ green: 'text-emerald-400', amber: 'text-amber-400', red: 'text-rose-400' }[postCheckTone(op.postCheck)]
+                          }`}
                       >
                         Post-check: {op.postCheck.detail}
                       </div>
@@ -1150,11 +1148,10 @@ const ServerDetailContent = () => {
 
                               <td className="px-4 py-3.5">
                                 <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                    site.serverEngine === 'Apache'
+                                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${site.serverEngine === 'Apache'
                                       ? 'bg-amber-500/10 text-amber-500 border border-amber-500/30'
                                       : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                                  }`}
+                                    }`}
                                 >
                                   {site.serverEngine || 'Nginx'}
                                 </span>
