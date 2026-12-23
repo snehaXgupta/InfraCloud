@@ -223,6 +223,9 @@ export const UsersPage = () => {
   const assignableRoles = isGlobalAdmin
     ? ROLES_DEFINITION
     : ROLES_DEFINITION.filter((r) => !GLOBAL_ROLES.includes(r.role));
+  const assignableModules = isGlobalAdmin
+    ? MODULES_DEFINITION
+    : MODULES_DEFINITION.filter((m) => m.key !== 'settings');
 
   const [users, setUsers] = useState([]);
   const [roleMatrix, setRoleMatrix] = useState({});
@@ -381,6 +384,7 @@ export const UsersPage = () => {
         assignedClients: GLOBAL_ROLES.includes(editingUser.role) ? [] : editingUser.assignedClients || [],
         assignedServers: GLOBAL_ROLES.includes(editingUser.role) ? [] : editingUser.assignedServers || [],
         customPermissions: editingUser.customPermissions,
+        ...(editingUser.newPassword ? { password: editingUser.newPassword } : {}),
       });
       if (res.data?.success) {
         success(`Role & permissions updated for ${editingUser.name}`);
@@ -428,10 +432,10 @@ export const UsersPage = () => {
       {/* Role Scoping Matrix Showcase */}
       <div className="space-y-3">
         <h3 className="text-xs font-mono uppercase tracking-wider text-slate-500 dark:text-[#888888] font-semibold">
-          Platform RBAC Hierarchy Matrix
+          {isGlobalAdmin ? 'Platform RBAC Hierarchy Matrix' : 'Workspace Role Hierarchy'}
         </h3>
         <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3">
-          {ROLES_DEFINITION.map((r) => (
+          {assignableRoles.map((r) => (
             <div
               key={r.role}
               className="p-3.5 rounded-xl border border-slate-200 dark:border-[#1f1f1f] bg-slate-50 dark:bg-[#0a0a0a] flex flex-col justify-between"
@@ -609,6 +613,17 @@ export const UsersPage = () => {
           </div>
 
           <div>
+            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Set New Password (optional)</label>
+            <input
+              type="password"
+              placeholder="Leave blank to keep existing password (min 8 chars, upper+lower+number/symbol)"
+              value={editingUser?.newPassword || ''}
+              onChange={(e) => setEditingUser({ ...editingUser, newPassword: e.target.value })}
+              className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
+            />
+          </div>
+
+          <div>
             <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Client &amp; Server Visibility Scope</label>
             <ClientScopePicker
               role={formData.role}
@@ -643,7 +658,7 @@ export const UsersPage = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto p-2.5 rounded-xl bg-slate-50 dark:bg-[#090909] border border-slate-200 dark:border-[#1e1e1e]">
-              {MODULES_DEFINITION.map((m) => {
+              {assignableModules.map((m) => {
                 const isChecked = !!formData.customPermissions?.[m.key];
                 return (
                   <div
@@ -730,6 +745,17 @@ export const UsersPage = () => {
           </div>
 
           <div>
+            <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Set New Password (optional)</label>
+            <input
+              type="password"
+              placeholder="Leave blank to keep existing password (min 8 chars, upper+lower+number/symbol)"
+              value={editingUser?.newPassword || ''}
+              onChange={(e) => setEditingUser({ ...editingUser, newPassword: e.target.value })}
+              className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
+            />
+          </div>
+
+          <div>
             <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Client &amp; Server Visibility Scope</label>
             <ClientScopePicker
               role={editingUser?.role}
@@ -764,7 +790,7 @@ export const UsersPage = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto p-2.5 rounded-xl bg-slate-50 dark:bg-[#090909] border border-slate-200 dark:border-[#1e1e1e]">
-              {MODULES_DEFINITION.map((m) => {
+              {assignableModules.map((m) => {
                 const isChecked = !!editingUser?.customPermissions?.[m.key];
                 return (
                   <div

@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Save, Server, Shield } from 'lucide-react';
+import { Eye, EyeOff, Plus, Save, Server, Shield } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { DEFAULT_ROLE_PERMS, MODULES_DEFINITION } from '../../pages/UsersPage';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 
 const WORKSPACE_ROLES = [
@@ -20,7 +21,7 @@ const WORKSPACE_ROLES = [
   {
     value: 'Client Admin',
     label: 'Workspace Admin',
-    hint: 'Full workspace control: servers, spaces, users, settings & logs.',
+    hint: 'Full workspace control: servers, spaces, employees, integrations & logs.',
   },
   {
     value: 'Client Viewer',
@@ -47,11 +48,17 @@ export const ClientMemberModal = ({
   onSaved,
 }) => {
   const isEdit = Boolean(member?._id);
+  const { user: currentUser } = useAuth();
+  const isGlobalAdmin = currentUser?.role === 'Platform Admin';
+  const assignableModules = isGlobalAdmin
+    ? MODULES_DEFINITION
+    : MODULES_DEFINITION.filter((m) => m.key !== 'settings');
   const { success, error: showError } = useToast();
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState('DevOps / Infrastructure');
   const [status, setStatus] = useState('active');
   const [assignedServers, setAssignedServers] = useState([]);
@@ -60,6 +67,7 @@ export const ClientMemberModal = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setShowPassword(false);
     if (member) {
       setName(member.name || '');
       setEmail(member.email || '');
@@ -107,6 +115,7 @@ export const ClientMemberModal = ({
           assignedClients: member.assignedClients?.length ? member.assignedClients : [clientId],
           assignedServers,
           customPermissions,
+          ...(password.trim() ? { password: password.trim() } : {}),
         };
         const res = await api.put(`/users/${member._id}/role`, payload);
         if (res.data?.success) {
@@ -174,14 +183,23 @@ export const ClientMemberModal = ({
             </div>
             <div className="sm:col-span-2">
               <label className="block text-slate-500 dark:text-[#888888] mb-1">Initial Password *</label>
-              <input
-                type="password"
-                required
-                placeholder="Min 8 chars, upper + lower + number + symbol"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className={inputCls}
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  placeholder="Min 8 chars, upper + lower + number + symbol"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className={`${inputCls} pr-9 font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -202,13 +220,35 @@ export const ClientMemberModal = ({
           </div>
 
           {isEdit && (
-            <div>
-              <label className="block text-slate-500 dark:text-[#888888] mb-1">Account Status</label>
-              <select value={status} onChange={(e) => setStatus(e.target.value)} className={inputCls}>
-                <option value="active">Active</option>
-                <option value="disabled">Disabled</option>
-              </select>
-            </div>
+            <>
+              <div>
+                <label className="block text-slate-500 dark:text-[#888888] mb-1">Account Status</label>
+                <select value={status} onChange={(e) => setStatus(e.target.value)} className={inputCls}>
+                  <option value="active">Active</option>
+                  <option value="suspended">Suspended</option>
+                  <option value="pending">Pending</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-slate-500 dark:text-[#888888] mb-1">Set New Password (optional)</label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="Leave blank to keep existing password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className={`${inputCls} pr-9 font-mono`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+            </>
           )}
         </div>
 
@@ -262,7 +302,7 @@ export const ClientMemberModal = ({
             Module Permissions
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {MODULES_DEFINITION.map((m) => (
+            {assignableModules.map((m) => (
               <label key={m.key} className="flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"

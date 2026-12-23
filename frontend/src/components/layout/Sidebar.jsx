@@ -44,7 +44,7 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
     { name: 'Replication', to: '/replication', icon: GitBranch, module: 'operations' },
     { name: 'Resize Requests', to: '/resize-requests', icon: Sliders, module: 'operations' },
     { name: 'Costs', to: '/costs', icon: DollarSign, module: 'costs' },
-    { name: 'Integrations', to: '/integrations', icon: Plug, roles: [ADMIN, DEVOPS, 'Client Admin'], module: 'settings' },
+    { name: 'Integrations', to: '/integrations', icon: Plug, roles: [ADMIN, DEVOPS, 'Client Admin'] },
     { name: 'Audit Logs', to: '/audit-logs', icon: FileSpreadsheet, roles: [ADMIN, 'Auditor', 'Client Admin'], module: 'auditLogs' },
     {
       name: 'Alerts',

@@ -17,6 +17,7 @@ import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
 import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { ClientFormModal } from '../components/clients/ClientFormModal';
+import { AddClientAdminModal } from '../components/clients/AddClientAdminModal';
 import { LoadingSpinner, EmptyState } from '../components/common/LoadingSpinner';
 import api from '../services/api';
 import { useToast } from '../context/ToastContext';
@@ -35,6 +36,7 @@ export const ClientsPage = () => {
   const [search, setSearch] = useState('');
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
+  const [adminSetupClient, setAdminSetupClient] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const { success, error: showError } = useToast();
 
@@ -214,7 +216,19 @@ export const ClientsPage = () => {
           setIsCreateOpen(false);
           setEditTarget(null);
         }}
-        onSaved={() => fetchClients()}
+        onSaved={(savedClient) => {
+          fetchClients();
+          if (!editTarget && savedClient?._id) {
+            setAdminSetupClient(savedClient);
+          }
+        }}
+      />
+
+      <AddClientAdminModal
+        isOpen={!!adminSetupClient}
+        client={adminSetupClient}
+        onClose={() => setAdminSetupClient(null)}
+        onCreated={() => fetchClients()}
       />
 
       <ConfirmDeleteModal
