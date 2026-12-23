@@ -52,9 +52,9 @@ const getUsers = async (req, res, next) => {
 
     const filter = isTenantAdmin(req.user)
       ? {
-          role: { $nin: GLOBAL_ROLES },
-          assignedClients: clientId || { $in: req.user.assignedClients || [] },
-        }
+        role: { $nin: GLOBAL_ROLES },
+        assignedClients: clientId || { $in: req.user.assignedClients || [] },
+      }
       : clientId
         ? { role: { $nin: GLOBAL_ROLES }, assignedClients: clientId }
         : {};
@@ -67,11 +67,15 @@ const getUsers = async (req, res, next) => {
       return obj;
     });
 
+    const visibleMatrix = isTenantAdmin(req.user)
+      ? Object.fromEntries(Object.entries(roleMatrix).filter(([roleName]) => !GLOBAL_ROLES.includes(roleName)))
+      : roleMatrix;
+
     res.json({
       success: true,
       count: enriched.length,
       data: enriched,
-      roleMatrix,
+      roleMatrix: visibleMatrix,
     });
   } catch (error) {
     next(error);
@@ -83,11 +87,18 @@ const getUsers = async (req, res, next) => {
 // @access  Private (Platform Admin, Client Admin)
 const updateUserRole = async (req, res, next) => {
   try {
-    const { role, status, customPermissions } = req.body;
+    const { role, status, customPermissions, password } = req.body;
     const user = await User.findById(req.params.id);
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
+    }
+
+    if (password !== undefined && String(password).length > 0) {
+      const pwdErr = validatePasswordStrength(password);
+      if (pwdErr) {
+        return res.status(400).json({ success: false, error: pwdErr });
+      }
     }
 
     const callerClientIds = allowedClientIds(req.user);
@@ -149,7 +160,19 @@ const updateUserRole = async (req, res, next) => {
       }
     }
     if (customPermissions !== undefined) {
-      user.customPermissions = customPermissions;
+      const nextCustom = { ...customPermissions };
+      if (isTenantAdmin(req.user)) {
+        delete nextCustom.settings; // Client Admins cannot grant Platform Settings access
+      }
+      user.customPermissions = nextCustom;
+    }
+
+    const passwordUpdated = password !== undefined && String(password).length > 0;
+    if (passwordUpdated) {
+      user.passwordHash = String(password);
+      user.passwordChangedAt = new Date();
+      user.failedLoginAttempts = 0;
+      user.lockUntil = undefined;
     }
 
     await user.save();
@@ -175,6 +198,7 @@ const updateUserRole = async (req, res, next) => {
         previousServers,
         assignedServers: (user.assignedServers || []).map(String),
         customPermissions: user.customPermissions,
+        passwordUpdated,
       },
     });
 
@@ -237,6 +261,13 @@ const createUser = async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'User with this email already exists' });
     }
 
+    const sanitizeCustomPerms = (perms) => {
+      if (!perms || typeof perms !== 'object') return {};
+      const cleaned = { ...perms };
+      if (isTenantAdmin(req.user)) delete cleaned.settings;
+      return cleaned;
+    };
+
     const user = await User.create({
       name,
       email,
@@ -244,7 +275,7 @@ const createUser = async (req, res, next) => {
       role: targetRole,
       assignedClients: effectiveClients,
       assignedServers: GLOBAL_ROLES.includes(targetRole) ? [] : (assignedServers || []),
-      customPermissions: customPermissions || {},
+      customPermissions: sanitizeCustomPerms(customPermissions),
     });
 
     const roleMatrix = await getAllRolePermissions();
@@ -265,6 +296,7 @@ const createUser = async (req, res, next) => {
         assignedClients: user.assignedClients.map(String),
         assignedServers: (user.assignedServers || []).map(String),
         customPermissions: user.customPermissions,
+        passwordUpdated,
       },
     });
 

@@ -4,6 +4,7 @@ const { protect, authorize, ROLES: R } = require('../middleware/auth');
 const { getEmailMute, setEmailMute } = require('../services/notificationSettings');
 const { logAudit } = require('../services/auditService');
 const { getAllRolePermissions, updateRolePermissions } = require('../services/rolePermissionService');
+const { GLOBAL_ROLES } = require('../middleware/scope');
 
 router.use(protect);
 
@@ -58,6 +59,12 @@ router.put('/notifications', authorize(R.ADMIN), async (req, res, next) => {
 router.get('/roles', async (req, res, next) => {
   try {
     const roles = await getAllRolePermissions();
+    if (req.user?.role !== R.ADMIN) {
+      const scopedRoles = Object.fromEntries(
+        Object.entries(roles).filter(([roleName]) => !GLOBAL_ROLES.includes(roleName))
+      );
+      return res.json({ success: true, data: scopedRoles });
+    }
     res.json({ success: true, data: roles });
   } catch (err) {
     next(err);
