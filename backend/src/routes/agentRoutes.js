@@ -44,11 +44,22 @@ if [ "$code" = "401" ]; then echo "Agent token rejected by $SMP_URL (expired or 
 if [ "$code" = "000" ]; then echo "Cannot reach $SMP_URL from this host" >&2; exit 1; fi
 
 step "Installing Node.js runtime (for infra-agent)"
-if ! command -v node >/dev/null; then
-  if command -v apt-get >/dev/null; then apt-get update -y -q && apt-get install -y -q nodejs
-  elif command -v dnf >/dev/null; then dnf install -y nodejs
-  elif command -v yum >/dev/null; then yum install -y nodejs
-  else echo "Install Node.js 18+ and re-run." >&2; exit 1; fi
+node_major() { node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0; }
+if ! command -v node >/dev/null || [ "$(node_major)" -lt 14 ]; then
+  if command -v apt-get >/dev/null; then
+    apt-get update -y -q || true
+    apt-get install -y -q nodejs || true
+  elif command -v dnf >/dev/null; then
+    dnf install -y nodejs || true
+  elif command -v yum >/dev/null; then
+    yum install -y nodejs || true
+  fi
+fi
+if ! command -v node >/dev/null || [ "$(node_major)" -lt 14 ]; then
+  NODE_ARCH=$([ "$ARCH" = "amd64" ] && echo "x64" || echo "arm64")
+  NODE_VER="v20.18.3"
+  step "Installing Node.js \${NODE_VER} binary (distro package missing or < 14)"
+  curl -fsSL "https://nodejs.org/dist/\${NODE_VER}/node-\${NODE_VER}-linux-\${NODE_ARCH}.tar.gz" | tar xz -C /usr/local --strip-components=1
 fi
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
