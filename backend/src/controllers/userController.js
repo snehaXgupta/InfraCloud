@@ -320,8 +320,61 @@ const createUser = async (req, res, next) => {
   }
 };
 
+// @desc    Delete user within caller scope (Client Admin: own clients, non-global; Platform Admin: any non-self)
+// @route   DELETE /api/users/:id
+// @access  Private (Platform Admin, Client Admin)
+const deleteUser = async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    if (String(req.params.id) === String(req.user._id)) {
+      return res.status(400).json({ success: false, error: 'You cannot delete your own account' });
+    }
+
+    const user = await User.findById(req.params.id);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+
+    const callerClientIds = allowedClientIds(req.user);
+    if (isTenantAdmin(req.user)) {
+      const sharesClient = (user.assignedClients || []).some((id) => callerClientIds.includes(id.toString()));
+      if (GLOBAL_ROLES.includes(user.role) || !sharesClient) {
+        return res.status(404).json({ success: false, error: 'User not found' });
+      }
+    }
+
+    const snapshot = {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      clientId: user.assignedClients?.[0],
+    };
+
+    await user.deleteOne();
+
+    await logAudit({
+      req,
+      clientId: snapshot.clientId,
+      action: 'USER_DELETED',
+      resourceType: 'User',
+      resourceId: snapshot.id,
+      resourceName: `${snapshot.name} (${snapshot.email})`,
+      status: 'Success',
+      details: { deletedRole: snapshot.role, deletedEmail: snapshot.email },
+    });
+
+    res.json({ success: true, message: `User '${snapshot.name}' deleted successfully` });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getUsers,
   updateUserRole,
   createUser,
+  deleteUser,
 };

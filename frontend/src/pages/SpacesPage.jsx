@@ -70,6 +70,7 @@ export const SpacesPage = () => {
 
   // Upload Blob Modal
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [selectedFile, setSelectedFile] = useState(null);
   const [blobForm, setBlobForm] = useState({
     key: '',
     contentType: 'text/plain',
@@ -174,19 +175,17 @@ export const SpacesPage = () => {
 
   const handleFilePick = (e) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      setBlobForm((prev) => ({
-        ...prev,
-        key: prev.key || file.name,
-        contentType: file.type || 'application/octet-stream',
-        sizeBytes: String(file.size),
-        content: text.slice(0, 256 * 1024),
-      }));
-    };
-    reader.readAsText(file);
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+    setSelectedFile(file);
+    setBlobForm((prev) => ({
+      ...prev,
+      key: prev.key || file.name,
+      contentType: file.type || 'application/octet-stream',
+      sizeBytes: String(file.size),
+    }));
   };
 
   const handleUploadBlob = async (e) => {
@@ -194,19 +193,36 @@ export const SpacesPage = () => {
     if (!selectedBucket) return;
     setIsSubmitting(true);
     try {
-      const payload = {
-        key: blobForm.key,
-        contentType: blobForm.contentType,
-        storageClass: blobForm.storageClass,
-        visibility: blobForm.visibility,
-        content: blobForm.content,
-        ...(blobForm.sizeBytes !== '' ? { sizeBytes: Number(blobForm.sizeBytes) } : {}),
-      };
-      const res = await api.post(`/spaces/${selectedBucket._id}/blobs`, payload);
+      let res;
+      if (selectedFile) {
+        const qs = new URLSearchParams({
+          key: blobForm.key.trim(),
+          visibility: blobForm.visibility || selectedBucket.visibility || 'private',
+          storageClass: blobForm.storageClass || 'Standard',
+        }).toString();
+        res = await api.post(`/spaces/${selectedBucket._id}/blobs/upload?${qs}`, selectedFile, {
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Upload-Content-Type': selectedFile.type || blobForm.contentType || 'application/octet-stream',
+          },
+          transformRequest: [(data) => data],
+        });
+      } else {
+        const payload = {
+          key: blobForm.key,
+          contentType: blobForm.contentType,
+          storageClass: blobForm.storageClass,
+          visibility: blobForm.visibility,
+          content: blobForm.content,
+          ...(blobForm.sizeBytes !== '' ? { sizeBytes: Number(blobForm.sizeBytes) } : {}),
+        };
+        res = await api.post(`/spaces/${selectedBucket._id}/blobs`, payload);
+      }
       if (res.data?.success) {
         success(`Uploaded blob '${blobForm.key}'`);
         setSelectedBucket(res.data.data);
         setIsUploadOpen(false);
+        setSelectedFile(null);
         setBlobForm({
           key: '',
           contentType: 'text/plain',
@@ -314,10 +330,18 @@ export const SpacesPage = () => {
                 <Badge variant={selectedBucket.visibility === 'public-read' ? 'warning' : 'healthy'} size="sm">
                   {selectedBucket.visibility === 'public-read' ? 'Public Read' : 'Private'}
                 </Badge>
+                {selectedBucket.liveSync && (
+                  <Badge variant="healthy" size="sm">
+                    {selectedBucket.liveProvider === 'azure' ? 'Live Azure Sync' : 'Live S3 Sync'}
+                  </Badge>
+                )}
               </div>
               <p className="text-xs text-slate-500 dark:text-[#888] mt-0.5 font-mono">
                 {selectedBucket.provider} · {selectedBucket.region} · Client: {selectedBucket.clientId?.name || 'Workspace'}
               </p>
+              {selectedBucket.liveSyncError && (
+                <p className="text-xs text-amber-500 mt-1 font-mono">Sync warning: {selectedBucket.liveSyncError}</p>
+              )}
             </div>
           </div>
 
@@ -339,6 +363,7 @@ export const SpacesPage = () => {
                   variant="primary"
                   size="sm"
                   onClick={() => {
+                    setSelectedFile(null);
                     setBlobForm({
                       key: '',
                       contentType: 'text/plain',
@@ -490,12 +515,17 @@ export const SpacesPage = () => {
         <Modal isOpen={isUploadOpen} onClose={() => setIsUploadOpen(false)} title={`Upload Blob to ${selectedBucket.name}`}>
           <form onSubmit={handleUploadBlob} className="space-y-4">
             <div>
-              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Choose File (optional)</label>
+              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Choose File (any binary or text file, up to 50 MB)</label>
               <input
                 type="file"
                 onChange={handleFilePick}
                 className="w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-medium file:bg-slate-200 dark:file:bg-[#1f1f1f] file:text-slate-900 dark:file:text-white cursor-pointer"
               />
+              {selectedFile && (
+                <p className="text-[11px] font-mono text-emerald-500 mt-1">
+                  Ready to upload binary: {selectedFile.name} ({formatBytes(selectedFile.size)})
+                </p>
+              )}
             </div>
 
             <div>
@@ -536,16 +566,18 @@ export const SpacesPage = () => {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Content / Payload (for text/config blobs)</label>
-              <textarea
-                rows={4}
-                placeholder="Paste text/JSON or leave blank if attaching metadata..."
-                value={blobForm.content}
-                onChange={(e) => setBlobForm({ ...blobForm, content: e.target.value })}
-                className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white font-mono"
-              />
-            </div>
+            {!selectedFile && (
+              <div>
+                <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Content / Payload (for text/config blobs)</label>
+                <textarea
+                  rows={4}
+                  placeholder="Paste text/JSON or leave blank if attaching metadata..."
+                  value={blobForm.content}
+                  onChange={(e) => setBlobForm({ ...blobForm, content: e.target.value })}
+                  className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white font-mono"
+                />
+              </div>
+            )}
 
             <div className="flex justify-end gap-3 pt-3 border-t border-slate-200 dark:border-[#1f1f1f]">
               <Button variant="outline" onClick={() => setIsUploadOpen(false)} disabled={isSubmitting}>
@@ -705,11 +737,13 @@ export const SpacesPage = () => {
         <form onSubmit={handleCreateBucket} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Bucket Name *</label>
+              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">
+                {bucketForm.provider === 'Azure Blob' ? 'Container Name *' : 'Bucket Name *'}
+              </label>
               <input
                 type="text"
                 required
-                placeholder="prod-media-assets"
+                placeholder={bucketForm.provider === 'Azure Blob' ? 'db-backups' : 'prod-media-assets'}
                 value={bucketForm.name}
                 onChange={(e) => setBucketForm({ ...bucketForm, name: e.target.value })}
                 className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white font-mono"
@@ -737,7 +771,14 @@ export const SpacesPage = () => {
               <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Provider</label>
               <select
                 value={bucketForm.provider}
-                onChange={(e) => setBucketForm({ ...bucketForm, provider: e.target.value })}
+                onChange={(e) => {
+                  const nextProvider = e.target.value;
+                  setBucketForm({
+                    ...bucketForm,
+                    provider: nextProvider,
+                    region: nextProvider === 'Azure Blob' ? 'eastus' : nextProvider === 'DigitalOcean Spaces' ? 'nyc3' : 'us-east-1',
+                  });
+                }}
                 className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white"
               >
                 {PROVIDERS.map((p) => (
@@ -782,10 +823,18 @@ export const SpacesPage = () => {
               </select>
             </div>
             <div>
-              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Custom S3 Endpoint (optional)</label>
+              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">
+                {bucketForm.provider === 'Azure Blob' ? 'Blob Endpoint (auto from account)' : 'Custom S3 Endpoint (optional)'}
+              </label>
               <input
                 type="text"
-                placeholder="https://nyc3.digitaloceanspaces.com"
+                placeholder={
+                  bucketForm.provider === 'Azure Blob'
+                    ? bucketForm.accessKey
+                      ? `https://${bucketForm.accessKey}.blob.core.windows.net`
+                      : 'https://<storageaccount>.blob.core.windows.net'
+                    : 'https://nyc3.digitaloceanspaces.com'
+                }
                 value={bucketForm.endpoint}
                 onChange={(e) => setBucketForm({ ...bucketForm, endpoint: e.target.value })}
                 className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white font-mono"
@@ -795,20 +844,24 @@ export const SpacesPage = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Access Key (optional, encrypted)</label>
+              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">
+                {bucketForm.provider === 'Azure Blob' ? 'Storage Account Name' : 'Access Key (optional, encrypted)'}
+              </label>
               <input
                 type="text"
-                placeholder="DO00..."
+                placeholder={bucketForm.provider === 'Azure Blob' ? 'myazurestorage' : 'DO00...'}
                 value={bucketForm.accessKey}
                 onChange={(e) => setBucketForm({ ...bucketForm, accessKey: e.target.value })}
                 className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white font-mono"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">Secret Key (optional, encrypted)</label>
+              <label className="block text-xs text-slate-500 dark:text-[#888888] mb-1">
+                {bucketForm.provider === 'Azure Blob' ? 'Account Key or Connection String' : 'Secret Key (optional, encrypted)'}
+              </label>
               <input
                 type="password"
-                placeholder="••••••••"
+                placeholder={bucketForm.provider === 'Azure Blob' ? 'key1 or DefaultEndpointsProtocol=https;...' : '••••••••'}
                 value={bucketForm.secretKey}
                 onChange={(e) => setBucketForm({ ...bucketForm, secretKey: e.target.value })}
                 className="w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white font-mono"

@@ -140,7 +140,14 @@ const ServerDetailContent = () => {
   const [server, setServer] = useState(null);
   const [metrics, setMetrics] = useState(null);
   const [cost, setCost] = useState(null);
-  const [timeRange, setTimeRange] = useState('24h');
+  const [timeRange, setTimeRange] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('infracloud_prefs') || '{}')?.defaultTimeRange;
+      return ['5m', '15m', '1h', '6h', '24h'].includes(saved) ? saved : '24h';
+    } catch {
+      return '24h';
+    }
+  });
   const [activeMetricTab, setActiveMetricTab] = useState('cpu'); // 'cpu' | 'memory' | 'disk' | 'network'
   const [activeTab, setActiveTab] = useState('filesystem'); // 'filesystem' | 'services' | 'processes' | 'alerts' | 'activity' | 'websites'
   const [isLoading, setIsLoading] = useState(true);

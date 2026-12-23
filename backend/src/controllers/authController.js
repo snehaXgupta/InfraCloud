@@ -287,6 +287,7 @@ const updateProfile = async (req, res, next) => {
     if (req.body.name && String(req.body.name).trim()) {
       user.name = String(req.body.name).trim();
     }
+    let passwordUpdated = false;
     if (req.body.password) {
       if (!req.body.currentPassword) {
         return res.status(400).json({ success: false, error: 'Please enter your current password to set a new password' });
@@ -301,6 +302,7 @@ const updateProfile = async (req, res, next) => {
       }
       user.passwordHash = req.body.password;
       user.passwordChangedAt = new Date();
+      passwordUpdated = true;
     }
 
     const updatedUser = await user.save();
@@ -308,7 +310,7 @@ const updateProfile = async (req, res, next) => {
     await logAudit({
       req,
       user: updatedUser,
-      action: 'USER_PROFILE_UPDATE',
+      action: passwordUpdated ? 'USER_PASSWORD_CHANGED' : 'USER_PROFILE_UPDATE',
       resourceType: 'User',
       resourceId: updatedUser._id,
       resourceName: updatedUser.name,
@@ -317,12 +319,44 @@ const updateProfile = async (req, res, next) => {
 
     res.json({
       success: true,
+      ...(passwordUpdated ? { token: generateToken(updatedUser._id) } : {}),
       user: {
         id: updatedUser._id,
         name: updatedUser.name,
         email: updatedUser.email,
         role: updatedUser.role,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Sign out all other devices by invalidating older JWTs
+// @route   POST /api/auth/logout-all
+// @access  Private
+const logoutAllSessions = async (req, res, next) => {
+  try {
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({ success: false, error: 'User not found' });
+    }
+    user.passwordChangedAt = new Date();
+    await user.save({ validateBeforeSave: false });
+
+    await logAudit({
+      req,
+      user,
+      action: 'AUTH_SESSIONS_REVOKED',
+      resourceType: 'Auth',
+      resourceName: user.email,
+      status: 'Success',
+    });
+
+    res.json({
+      success: true,
+      token: generateToken(user._id),
+      message: 'All other active sessions have been signed out',
     });
   } catch (error) {
     next(error);
@@ -414,4 +448,4 @@ const resetPassword = async (req, res, next) => {
   }
 };
 
-module.exports = { login, register, getMe, updateProfile, forgotPassword, resetPassword };
+module.exports = { login, register, getMe, updateProfile, logoutAllSessions, forgotPassword, resetPassword };

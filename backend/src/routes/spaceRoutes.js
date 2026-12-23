@@ -7,6 +7,7 @@ const {
   updateSpace,
   deleteSpace,
   uploadBlob,
+  uploadBinaryBlob,
   updateBlob,
   deleteBlob,
   presignBlob,
@@ -35,6 +36,7 @@ router.route('/:id')
   .delete(authorize(R.ADMIN, R.DEVOPS, R.CLIENT_ADMIN), deleteSpace);
 
 router.post('/:id/blobs', authorize(...SPACE_MANAGERS), uploadBlob);
+router.post('/:id/blobs/upload', authorize(...SPACE_MANAGERS), express.raw({ type: () => true, limit: '50mb' }), uploadBinaryBlob);
 router.patch('/:id/blobs', authorize(...SPACE_MANAGERS), updateBlob);
 router.delete('/:id/blobs', authorize(...SPACE_MANAGERS), deleteBlob);
 router.post('/:id/blobs/presign', presignBlob);

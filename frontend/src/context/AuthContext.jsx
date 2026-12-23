@@ -87,6 +87,12 @@ export const AuthProvider = ({ children }) => {
     localStorage.setItem('infra_user', JSON.stringify({ ...user, ...updatedUser }));
   };
 
+  const refreshSessionToken = (newToken) => {
+    if (!newToken) return;
+    setToken(newToken);
+    localStorage.setItem('infra_token', newToken);
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -98,6 +104,7 @@ export const AuthProvider = ({ children }) => {
         register,
         logout,
         updateUserProfile,
+        refreshSessionToken,
       }}
     >
       {children}

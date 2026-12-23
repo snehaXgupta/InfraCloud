@@ -27,6 +27,10 @@ import {
   Table,
   Minus,
   CheckCheck,
+  Eye,
+  EyeOff,
+  LogOut,
+  UserCheck,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Button } from '../components/common/Button';
@@ -712,19 +716,305 @@ const RolePermissionsMatrixCard = ({ canManage }) => {
   );
 };
 
+const PREFS_KEY = 'infracloud_prefs';
+
+const readPrefs = () => {
+  try {
+    return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+};
+
+const AccountSecuritySection = () => {
+  const { user, updateUserProfile, refreshSessionToken } = useAuth();
+  const { success, error: showError } = useToast();
+
+  const [displayName, setDisplayName] = useState(user?.name || '');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPwd, setShowPwd] = useState({ current: false, next: false, confirm: false });
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [revokingSessions, setRevokingSessions] = useState(false);
+  const [prefs, setPrefs] = useState(() => ({
+    defaultServerView: 'grid',
+    defaultTimeRange: '24h',
+    ...readPrefs(),
+  }));
+
+  useEffect(() => {
+    setDisplayName(user?.name || '');
+  }, [user?.name]);
+
+  const handleSaveAccount = async (e) => {
+    e.preventDefault();
+    const wantsPassword = Boolean(newPassword || confirmPassword || currentPassword);
+    if (wantsPassword) {
+      if (!currentPassword) return showError('Please enter your current password');
+      if (newPassword.length < 8) return showError('New password must be at least 8 characters');
+      if (newPassword !== confirmPassword) return showError('New password and confirmation do not match');
+    }
+
+    setSavingProfile(true);
+    try {
+      const payload = { name: displayName.trim() };
+      if (wantsPassword) {
+        payload.currentPassword = currentPassword;
+        payload.password = newPassword;
+      }
+      const res = await api.put('/auth/profile', payload);
+      if (res.data?.success) {
+        updateUserProfile(res.data.user);
+        if (res.data.token) refreshSessionToken(res.data.token);
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        success(wantsPassword ? 'Profile & password updated cleanly' : 'Profile updated');
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Failed to update account settings');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleLogoutAllDevices = async () => {
+    setRevokingSessions(true);
+    try {
+      const res = await api.post('/auth/logout-all');
+      if (res.data?.success) {
+        if (res.data.token) refreshSessionToken(res.data.token);
+        success('Signed out all other active devices');
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Could not revoke other sessions');
+    } finally {
+      setRevokingSessions(false);
+    }
+  };
+
+  const updatePref = (key, value, label) => {
+    const next = { ...prefs, [key]: value };
+    setPrefs(next);
+    localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    success(label);
+  };
+
+  const inputCls =
+    'w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-[#666666] focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors';
+
+  const hasUpper = /[A-Z]/.test(newPassword);
+  const hasLower = /[a-z]/.test(newPassword);
+  const hasNumSym = /[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(newPassword);
+  const hasLen = newPassword.length >= 8;
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <form
+        onSubmit={handleSaveAccount}
+        className="lg:col-span-2 rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] p-6 space-y-4 shadow-sm"
+      >
+        <div className="border-b border-slate-100 dark:border-[#1f1f1f] pb-3 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Key className="w-4 h-4 text-slate-700 dark:text-white" />
+              My Profile &amp; Change Password
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-[#888888] mt-0.5">
+              Update your display name or change your login password (works with any internal/dummy email).
+            </p>
+          </div>
+          <Badge variant="neutral" size="sm">{user?.role}</Badge>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div>
+            <label className="block text-slate-500 dark:text-[#888888] mb-1">Display Name</label>
+            <input
+              type="text"
+              required
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label className="block text-slate-500 dark:text-[#888888] mb-1">Login Email</label>
+            <input type="text" disabled value={user?.email || ''} className={`${inputCls} font-mono opacity-60 cursor-not-allowed`} />
+          </div>
+        </div>
+
+        <div className="pt-2 border-t border-slate-100 dark:border-[#1f1f1f] space-y-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-slate-500 dark:text-[#888888] mb-1">Current Password</label>
+              <div className="relative">
+                <input
+                  type={showPwd.current ? 'text' : 'password'}
+                  placeholder="Required to change password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className={`${inputCls} pr-9 font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPwd((p) => ({ ...p, current: !p.current }))}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                >
+                  {showPwd.current ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-slate-500 dark:text-[#888888] mb-1">New Password</label>
+              <div className="relative">
+                <input
+                  type={showPwd.next ? 'text' : 'password'}
+                  placeholder="Min 8 chars"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className={`${inputCls} pr-9 font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPwd((p) => ({ ...p, next: !p.next }))}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                >
+                  {showPwd.next ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-slate-500 dark:text-[#888888] mb-1">Confirm New Password</label>
+              <div className="relative">
+                <input
+                  type={showPwd.confirm ? 'text' : 'password'}
+                  placeholder="Re-enter new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className={`${inputCls} pr-9 font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPwd((p) => ({ ...p, confirm: !p.confirm }))}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                >
+                  {showPwd.confirm ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {newPassword && (
+            <div className="flex flex-wrap gap-3 text-[11px] font-mono">
+              <span className={hasLen ? 'text-emerald-500' : 'text-slate-400'}>• 8+ chars</span>
+              <span className={hasUpper ? 'text-emerald-500' : 'text-slate-400'}>• Uppercase</span>
+              <span className={hasLower ? 'text-emerald-500' : 'text-slate-400'}>• Lowercase</span>
+              <span className={hasNumSym ? 'text-emerald-500' : 'text-slate-400'}>• Number or symbol</span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end pt-2">
+          <Button type="submit" size="sm" isLoading={savingProfile} leftIcon={<UserCheck className="w-3.5 h-3.5" />}>
+            Save Profile &amp; Password
+          </Button>
+        </div>
+      </form>
+
+      {/* Active Sessions & Personal Workspace Preferences */}
+      <div className="rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] p-6 space-y-5 shadow-sm">
+        <div className="border-b border-slate-100 dark:border-[#1f1f1f] pb-3">
+          <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Sliders className="w-4 h-4 text-slate-700 dark:text-white" />
+            Workspace Preferences
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-[#888888] mt-0.5">
+            Personal UI defaults and active session security.
+          </p>
+        </div>
+
+        <div className="space-y-3 text-xs">
+          <div>
+            <label className="block text-slate-500 dark:text-[#888888] mb-1">Default Droplets Layout</label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: 'grid', label: 'Cards' },
+                { id: 'table', label: 'Table' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updatePref('defaultServerView', opt.id, `Default Droplets view set to ${opt.label}`)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                    prefs.defaultServerView === opt.id
+                      ? 'bg-slate-900 dark:bg-white text-white dark:text-black border-slate-900 dark:border-white'
+                      : 'bg-slate-50 dark:bg-black text-slate-600 dark:text-slate-300 border-slate-200 dark:border-[#222222]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-slate-500 dark:text-[#888888] mb-1">Default Telemetry Range</label>
+            <select
+              value={prefs.defaultTimeRange}
+              onChange={(e) => updatePref('defaultTimeRange', e.target.value, `Default chart range set to ${e.target.value}`)}
+              className={inputCls}
+            >
+              <option value="5m">Last 5 minutes</option>
+              <option value="15m">Last 15 minutes</option>
+              <option value="1h">Last 1 hour</option>
+              <option value="6h">Last 6 hours</option>
+              <option value="24h">Last 24 hours</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-slate-100 dark:border-[#1f1f1f] space-y-2">
+          <p className="text-[11px] text-slate-500 dark:text-[#888888]">
+            Signed in elsewhere? Revoke every older login token while keeping this device active.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            isLoading={revokingSessions}
+            onClick={handleLogoutAllDevices}
+            leftIcon={<LogOut className="w-3.5 h-3.5" />}
+            className="w-full justify-center"
+          >
+            Sign Out All Other Devices
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const SettingsPage = () => {
   const { user } = useAuth();
   const { theme, setTheme, isDark } = useTheme();
   const { success } = useToast();
+  const isPlatformAdmin = user?.role === 'Platform Admin';
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-12">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-2">
           <Settings className="w-6 h-6 text-slate-700 dark:text-white" />
-          Platform Settings &amp; Appearance
+          {isPlatformAdmin ? 'Account & Platform Settings' : 'Account Settings & Preferences'}
         </h1>
       </div>
+
+      {/* 0. MY PROFILE, PASSWORD & PREFERENCES (Everyone) */}
+      <AccountSecuritySection />
 
       {/* 1. APPEARANCE & THEME SECTION */}
       <div className="rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] p-6 space-y-4 shadow-sm">
@@ -912,7 +1202,7 @@ export const SettingsPage = () => {
             </p>
           </div>
 
-          <AlertEmailCard canManage={user?.role === 'Platform Admin'} />
+          {isPlatformAdmin && <AlertEmailCard canManage />}
         </div>
 
         {/* Right 1 Col: Session & Specs */}

@@ -42,6 +42,7 @@ export const ClientDetailPage = () => {
   const [isAddProjectOpen, setIsAddProjectOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const [memberDeleteTarget, setMemberDeleteTarget] = useState(null);
   const [memberModalState, setMemberModalState] = useState({ open: false, member: null });
   const [projectForm, setProjectForm] = useState({
     name: '',
@@ -113,6 +114,19 @@ export const ClientDetailPage = () => {
       }
     } catch (err) {
       showError(err.response?.data?.error || 'Failed to delete client');
+    }
+  };
+
+  const handleDeleteMember = async (member) => {
+    if (!member?._id) return;
+    try {
+      const res = await api.delete(`/users/${member._id}`);
+      if (res.data?.success) {
+        success(`Employee '${member.name}' removed`);
+        fetchMembers();
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Failed to delete employee');
     }
   };
 
@@ -373,14 +387,27 @@ export const ClientDetailPage = () => {
                             </Badge>
                           </td>
                           <td className="px-4 py-3 text-right">
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              onClick={() => setMemberModalState({ open: true, member: m })}
-                              leftIcon={<Edit2 className="w-3 h-3" />}
-                            >
-                              Edit Access
-                            </Button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                size="xs"
+                                variant="outline"
+                                onClick={() => setMemberModalState({ open: true, member: m })}
+                                leftIcon={<Edit2 className="w-3 h-3" />}
+                              >
+                                Edit Access
+                              </Button>
+                              {String(m._id) !== String(user?._id) && (
+                                <Button
+                                  size="xs"
+                                  variant="danger"
+                                  onClick={() => setMemberDeleteTarget(m)}
+                                  leftIcon={<Trash2 className="w-3 h-3" />}
+                                  title={`Delete ${m.name}`}
+                                >
+                                  Delete
+                                </Button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -466,6 +493,22 @@ export const ClientDetailPage = () => {
         member={memberModalState.member}
         onClose={() => setMemberModalState({ open: false, member: null })}
         onSaved={() => fetchMembers()}
+      />
+
+      <ConfirmDeleteModal
+        isOpen={!!memberDeleteTarget}
+        onClose={() => setMemberDeleteTarget(null)}
+        title="Remove Workspace User"
+        confirmLabel="Delete User"
+        message={
+          memberDeleteTarget ? (
+            <>
+              Are you sure you want to delete{' '}
+              <strong className="text-slate-900 dark:text-white">{memberDeleteTarget.name}</strong> ({memberDeleteTarget.email})?
+            </>
+          ) : null
+        }
+        onConfirm={() => handleDeleteMember(memberDeleteTarget)}
       />
 
       <ConfirmDeleteModal

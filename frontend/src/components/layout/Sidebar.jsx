@@ -53,7 +53,7 @@ export const Sidebar = ({ activeAlertsCount = 0, isMobile = false, onCloseMobile
       badge: activeAlertsCount > 0 ? activeAlertsCount : null,
       module: 'alerts',
     },
-    { name: 'Settings', to: '/settings', icon: Settings, module: 'settings' },
+    { name: 'Settings', to: '/settings', icon: Settings },
   ];
 
   return (

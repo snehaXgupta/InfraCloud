@@ -53,7 +53,7 @@ const signRequest = ({
     .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(query[k])}`)
     .join('&');
 
-  const payloadHash = sha256Hex(body || '');
+  const payloadHash = sha256Hex(body == null ? '' : body);
   const allHeaders = {
     host,
     'x-amz-content-sha256': payloadHash,
@@ -83,35 +83,50 @@ const extractTag = (xml, tag) => {
   return m ? m[1] : '';
 };
 
-const listObjects = async (creds, { endpoint, region = 'us-east-1', bucket, prefix = '' }) => {
-  const query = { 'list-type': '2', 'max-keys': '500' };
-  if (prefix) query.prefix = prefix;
-  const signed = signRequest({
-    method: 'GET',
-    endpoint,
-    region,
-    bucket,
-    query,
-    accessKey: creds.accessKey,
-    secretKey: creds.secretKey,
-  });
+const listObjects = async (creds, { endpoint, region = 'us-east-1', bucket, prefix = '', maxPages = 4 }) => {
+  const all = [];
+  let continuationToken = '';
 
-  const res = await fetch(signed.url, { headers: signed.headers, signal: AbortSignal.timeout(15000) });
-  const xml = await res.text();
-  if (!res.ok) {
-    throw new Error(`S3 ListObjects failed (${res.status}): ${extractTag(xml, 'Message') || xml.slice(0, 200)}`);
+  for (let page = 0; page < maxPages; page++) {
+    const query = { 'list-type': '2', 'max-keys': '500' };
+    if (prefix) query.prefix = prefix;
+    if (continuationToken) query['continuation-token'] = continuationToken;
+
+    const signed = signRequest({
+      method: 'GET',
+      endpoint,
+      region,
+      bucket,
+      query,
+      accessKey: creds.accessKey,
+      secretKey: creds.secretKey,
+    });
+
+    const res = await fetch(signed.url, { headers: signed.headers, signal: AbortSignal.timeout(15000) });
+    const xml = await res.text();
+    if (!res.ok) {
+      throw new Error(`S3 ListObjects failed (${res.status}): ${extractTag(xml, 'Message') || xml.slice(0, 200)}`);
+    }
+
+    const blocks = xml.match(/<Contents>[\s\S]*?<\/Contents>/g) || [];
+    for (const b of blocks) {
+      all.push({
+        key: extractTag(b, 'Key'),
+        sizeBytes: Number(extractTag(b, 'Size') || 0),
+        lastModified: extractTag(b, 'LastModified') ? new Date(extractTag(b, 'LastModified')) : new Date(),
+        etag: extractTag(b, 'ETag').replace(/&quot;|"/g, ''),
+        storageClass: extractTag(b, 'StorageClass') || 'Standard',
+        visibility: 'private',
+        contentType: 'application/octet-stream',
+      });
+    }
+
+    const truncated = extractTag(xml, 'IsTruncated').toLowerCase() === 'true';
+    continuationToken = truncated ? extractTag(xml, 'NextContinuationToken') : '';
+    if (!continuationToken) break;
   }
 
-  const blocks = xml.match(/<Contents>[\s\S]*?<\/Contents>/g) || [];
-  return blocks.map((b) => ({
-    key: extractTag(b, 'Key'),
-    sizeBytes: Number(extractTag(b, 'Size') || 0),
-    lastModified: extractTag(b, 'LastModified') ? new Date(extractTag(b, 'LastModified')) : new Date(),
-    etag: extractTag(b, 'ETag').replace(/&quot;|"/g, ''),
-    storageClass: extractTag(b, 'StorageClass') || 'Standard',
-    visibility: 'private',
-    contentType: 'application/octet-stream',
-  }));
+  return all;
 };
 
 const putObject = async (creds, { endpoint, region = 'us-east-1', bucket, key, body = '', contentType = 'application/octet-stream', acl = 'private' }) => {
@@ -134,13 +149,33 @@ const putObject = async (creds, { endpoint, region = 'us-east-1', bucket, key, b
     method: 'PUT',
     headers: signed.headers,
     body,
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(60000),
   });
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(`S3 PutObject failed (${res.status}): ${extractTag(errText, 'Message') || errText.slice(0, 200)}`);
   }
   return { etag: (res.headers.get('etag') || '').replace(/"/g, '') };
+};
+
+const putObjectAcl = async (creds, { endpoint, region = 'us-east-1', bucket, key, acl = 'private' }) => {
+  const signed = signRequest({
+    method: 'PUT',
+    endpoint,
+    region,
+    bucket,
+    key,
+    query: { acl: '' },
+    headers: { 'x-amz-acl': acl === 'public-read' ? 'public-read' : 'private' },
+    accessKey: creds.accessKey,
+    secretKey: creds.secretKey,
+  });
+
+  const res = await fetch(signed.url, { method: 'PUT', headers: signed.headers, signal: AbortSignal.timeout(15000) });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`S3 PutObjectAcl failed (${res.status}): ${extractTag(errText, 'Message') || errText.slice(0, 200)}`);
+  }
 };
 
 const deleteObject = async (creds, { endpoint, region = 'us-east-1', bucket, key }) => {
@@ -194,6 +229,7 @@ module.exports = {
   signRequest,
   listObjects,
   putObject,
+  putObjectAcl,
   deleteObject,
   getPresignedUrl,
 };

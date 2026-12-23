@@ -29,7 +29,14 @@ export const ServersPage = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [providerFilter, setProviderFilter] = useState('all');
-  const [viewMode, setViewMode] = useState('grid'); // Default to droplet cards view as requested!
+  const [viewMode, setViewMode] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('infracloud_prefs') || '{}')?.defaultServerView;
+      return saved === 'table' ? 'table' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editTargetServer, setEditTargetServer] = useState(null);
   const [deleteTargetServer, setDeleteTargetServer] = useState(null);

@@ -13,10 +13,12 @@ import {
   RotateCcw,
   Sliders,
   Server,
+  Trash2,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Button } from '../components/common/Button';
 import { Badge } from '../components/common/Badge';
+import { ConfirmDeleteModal } from '../components/common/ConfirmDeleteModal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { Modal } from '../components/common/Modal';
 import api from '../services/api';
@@ -235,6 +237,7 @@ export const UsersPage = () => {
   const [search, setSearch] = useState('');
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [formData, setFormData] = useState({
     name: '',
     email: '',
@@ -398,6 +401,19 @@ export const UsersPage = () => {
     }
   };
 
+  const handleDeleteUser = async (target) => {
+    if (!target?._id) return;
+    try {
+      const res = await api.delete(`/users/${target._id}`);
+      if (res.data?.success) {
+        success(`User '${target.name}' deleted`);
+        fetchUsers();
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Failed to delete user');
+    }
+  };
+
   const filteredUsers = users.filter(
     (u) =>
       u.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -533,14 +549,27 @@ export const UsersPage = () => {
                         {new Date(u.createdAt).toLocaleDateString()}
                       </td>
                       <td className="px-5 py-3.5 text-right font-sans">
-                        <Button
-                          size="xs"
-                          variant="secondary"
-                          onClick={() => handleOpenEdit(u)}
-                          leftIcon={<Edit2 className="w-3 h-3" />}
-                        >
-                          Edit Access
-                        </Button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            size="xs"
+                            variant="secondary"
+                            onClick={() => handleOpenEdit(u)}
+                            leftIcon={<Edit2 className="w-3 h-3" />}
+                          >
+                            Edit Access
+                          </Button>
+                          {String(u._id) !== String(currentUser?._id) && (
+                            <Button
+                              size="xs"
+                              variant="danger"
+                              onClick={() => setDeleteTarget(u)}
+                              leftIcon={<Trash2 className="w-3 h-3" />}
+                              title={`Delete user ${u.name}`}
+                            >
+                              Delete
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -837,6 +866,22 @@ export const UsersPage = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDeleteModal
+        isOpen={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete User Account"
+        confirmLabel="Delete User"
+        message={
+          deleteTarget ? (
+            <>
+              Are you sure you want to permanently delete{' '}
+              <strong className="text-slate-900 dark:text-white">{deleteTarget.name}</strong> ({deleteTarget.email})? They will immediately lose all access.
+            </>
+          ) : null
+        }
+        onConfirm={() => handleDeleteUser(deleteTarget)}
+      />
     </div>
   );
 };

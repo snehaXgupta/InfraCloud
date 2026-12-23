@@ -4,16 +4,34 @@ const StorageBucket = require('../models/StorageBucket');
 const Client = require('../models/Client');
 const { seal, open } = require('../services/secretBox');
 const s3Client = require('../services/s3Client');
+const azureBlobClient = require('../services/azureBlobClient');
 const { clientFilter, isGlobal } = require('../middleware/scope');
 const { logAudit } = require('../services/auditService');
 const { JWT_SECRET } = require('../config/env');
 
-const getS3Config = (bucket) => {
-  if (!bucket?.endpoint || !bucket?.credentials?.data) return null;
+const getStorageDriver = (bucket) => {
+  if (!bucket?.credentials?.data) return null;
   try {
     const creds = JSON.parse(open(bucket.credentials));
-    if (!creds?.accessKey || !creds?.secretKey) return null;
+    if (bucket.provider === 'Azure Blob') {
+      const cfg = azureBlobClient.parseCredentials({
+        endpoint: bucket.endpoint,
+        accessKey: creds.accessKey,
+        secretKey: creds.secretKey,
+      });
+      return {
+        kind: 'azure',
+        client: azureBlobClient,
+        creds: { accessKey: cfg.accountName, secretKey: cfg.accountKey },
+        endpoint: cfg.endpoint,
+        region: bucket.region || 'eastus',
+        bucket: bucket.name,
+      };
+    }
+    if (!bucket.endpoint || !creds?.accessKey || !creds?.secretKey) return null;
     return {
+      kind: 's3',
+      client: s3Client,
       creds,
       endpoint: bucket.endpoint,
       region: bucket.region || 'us-east-1',
@@ -116,11 +134,58 @@ const createSpace = async (req, res, next) => {
       return res.status(409).json({ success: false, error: `Bucket '${cleanName}' already exists for this client` });
     }
 
+    let resolvedEndpoint = String(endpoint || '').trim();
+    let resolvedRegion = String(region || (provider === 'Azure Blob' ? 'eastus' : 'nyc3')).trim();
     let credentials;
     let accessKeyHint = '';
-    if (accessKey && secretKey) {
+
+    if (provider === 'Azure Blob' && (secretKey || accessKey)) {
+      let parsedAzure;
+      try {
+        parsedAzure = azureBlobClient.parseCredentials({
+          endpoint: resolvedEndpoint,
+          accessKey,
+          secretKey,
+        });
+      } catch (credErr) {
+        return res.status(400).json({ success: false, error: credErr.message });
+      }
+      resolvedEndpoint = parsedAzure.endpoint;
+      const azureCreds = { accessKey: parsedAzure.accountName, secretKey: parsedAzure.accountKey };
+      try {
+        await azureBlobClient.listObjects(azureCreds, { endpoint: resolvedEndpoint, bucket: cleanName, maxPages: 1 });
+      } catch (azErr) {
+        if (azErr.status === 404 || azErr.code === 'ContainerNotFound') {
+          try {
+            await azureBlobClient.ensureContainer(azureCreds, {
+              endpoint: resolvedEndpoint,
+              bucket: cleanName,
+              acl: visibility === 'public-read' ? 'public-read' : 'private',
+            });
+          } catch (createErr) {
+            return res.status(400).json({ success: false, error: createErr.message });
+          }
+        } else {
+          return res.status(400).json({ success: false, error: azErr.message });
+        }
+      }
+      accessKeyHint = parsedAzure.accountName;
+      credentials = seal(JSON.stringify(azureCreds));
+    } else if (accessKey && secretKey) {
       const ak = String(accessKey).trim();
       const sk = String(secretKey).trim();
+      if (resolvedEndpoint) {
+        try {
+          await s3Client.listObjects({ accessKey: ak, secretKey: sk }, {
+            endpoint: resolvedEndpoint,
+            region: resolvedRegion || 'us-east-1',
+            bucket: cleanName,
+            maxPages: 1,
+          });
+        } catch (s3Err) {
+          return res.status(400).json({ success: false, error: s3Err.message });
+        }
+      }
       accessKeyHint = ak.length > 4 ? `••••${ak.slice(-4)}` : ak;
       credentials = seal(JSON.stringify({ accessKey: ak, secretKey: sk }));
     }
@@ -129,8 +194,8 @@ const createSpace = async (req, res, next) => {
       clientId,
       name: cleanName,
       provider,
-      region: String(region).trim(),
-      endpoint: String(endpoint).trim(),
+      region: resolvedRegion,
+      endpoint: resolvedEndpoint,
       visibility: visibility === 'public-read' ? 'public-read' : 'private',
       cdnEnabled: Boolean(cdnEnabled),
       versioning: Boolean(versioning),
@@ -175,26 +240,27 @@ const getSpaceById = async (req, res, next) => {
     const prefix = req.query.prefix ? String(req.query.prefix) : '';
     const search = req.query.search ? String(req.query.search).toLowerCase() : '';
 
-    const s3 = getS3Config(bucket);
+    const driver = getStorageDriver(bucket);
     const data = serializeBucket(bucket, { includeBlobs: true });
 
-    if (s3) {
+    if (driver) {
       try {
-        const remoteBlobs = await s3Client.listObjects(s3.creds, {
-          endpoint: s3.endpoint,
-          region: s3.region,
-          bucket: s3.bucket,
+        const remoteBlobs = await driver.client.listObjects(driver.creds, {
+          endpoint: driver.endpoint,
+          region: driver.region,
+          bucket: driver.bucket,
           prefix,
         });
         data.liveSync = true;
+        data.liveProvider = driver.kind;
         data.blobs = remoteBlobs
           .filter((b) => !search || b.key.toLowerCase().includes(search))
           .sort((a, b) => new Date(b.lastModified) - new Date(a.lastModified));
         data.totalObjects = data.blobs.length;
         data.totalBytes = data.blobs.reduce((sum, b) => sum + (b.sizeBytes || 0), 0);
         return res.json({ success: true, data });
-      } catch (s3Err) {
-        data.liveSyncError = s3Err.message;
+      } catch (cloudErr) {
+        data.liveSyncError = cloudErr.message;
       }
     }
 
@@ -225,6 +291,17 @@ const updateSpace = async (req, res, next) => {
     if (quotaGb != null && Number(quotaGb) >= 1) bucket.quotaGb = Number(quotaGb);
     if (region !== undefined) bucket.region = String(region).trim();
     if (endpoint !== undefined) bucket.endpoint = String(endpoint).trim();
+
+    if (visibility && ['private', 'public-read'].includes(visibility)) {
+      const driver = getStorageDriver(bucket);
+      if (driver?.kind === 'azure') {
+        await azureBlobClient.setContainerVisibility(driver.creds, {
+          endpoint: driver.endpoint,
+          bucket: driver.bucket,
+          acl: bucket.visibility,
+        });
+      }
+    }
 
     await bucket.save();
     await bucket.populate('clientId', 'name tier');
@@ -281,7 +358,84 @@ const deleteSpace = async (req, res, next) => {
   }
 };
 
-// @desc    Upload or register a blob object in a Space bucket
+const persistUploadedBlob = async ({
+  req,
+  bucket,
+  cleanKey,
+  payloadBuffer,
+  reportedSize,
+  contentType,
+  visibility,
+  storageClass,
+}) => {
+  const computedSize = reportedSize != null ? Math.max(0, Number(reportedSize)) : payloadBuffer.length;
+  const isTextLike = /^(text\/|application\/(json|xml|javascript|x-sh|yaml|yml))/i.test(contentType);
+  const previewText =
+    isTextLike && payloadBuffer.length <= MAX_INLINE_BYTES
+      ? payloadBuffer.toString('utf8')
+      : '';
+
+  const currentBytes = bucket.blobs.reduce((s, b) => s + (Number(b.sizeBytes) || 0), 0);
+  const quotaBytes = (bucket.quotaGb || 250) * 1024 * 1024 * 1024;
+  if (currentBytes + computedSize > quotaBytes) {
+    const err = new Error(`Upload exceeds bucket quota of ${bucket.quotaGb} GB`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  let etag = crypto.createHash('md5').update(payloadBuffer.length ? payloadBuffer : `${cleanKey}:${computedSize}:${Date.now()}`).digest('hex');
+  const blobVisibility = visibility && ['private', 'public-read'].includes(visibility) ? visibility : bucket.visibility;
+
+  const driver = getStorageDriver(bucket);
+  if (driver) {
+    const uploaded = await driver.client.putObject(driver.creds, {
+      endpoint: driver.endpoint,
+      region: driver.region,
+      bucket: driver.bucket,
+      key: cleanKey,
+      body: payloadBuffer,
+      contentType: String(contentType).trim(),
+      acl: blobVisibility,
+    });
+    if (uploaded?.etag) etag = uploaded.etag;
+  }
+
+  const existingIdx = bucket.blobs.findIndex((b) => b.key === cleanKey);
+  const nextBlob = {
+    key: cleanKey,
+    sizeBytes: computedSize,
+    contentType: String(contentType).trim(),
+    etag,
+    visibility: blobVisibility,
+    storageClass: ['Standard', 'Infrequent Access', 'Archive'].includes(storageClass) ? storageClass : 'Standard',
+    previewText,
+    uploadedBy: req.user._id,
+    lastModified: new Date(),
+  };
+
+  if (existingIdx >= 0) {
+    bucket.blobs[existingIdx] = nextBlob;
+  } else {
+    bucket.blobs.push(nextBlob);
+  }
+
+  await bucket.save();
+  await bucket.populate('clientId', 'name tier');
+
+  await logAudit({
+    req,
+    clientId: bucket.clientId?._id || bucket.clientId,
+    action: 'SPACE_BLOB_UPLOADED',
+    resourceType: 'Space',
+    resourceId: bucket._id,
+    resourceName: `${bucket.name}/${cleanKey}`,
+    details: { key: cleanKey, sizeBytes: computedSize, visibility: blobVisibility, provider: bucket.provider },
+  });
+
+  return bucket;
+};
+
+// @desc    Upload or register a text/JSON blob object in a Space bucket
 // @route   POST /api/spaces/:id/blobs
 // @access  Private (scoped)
 const uploadBlob = async (req, res, next) => {
@@ -306,63 +460,66 @@ const uploadBlob = async (req, res, next) => {
     }
 
     const rawText = typeof content === 'string' ? content : JSON.stringify(content);
-    const computedSize = sizeBytes != null ? Math.max(0, Number(sizeBytes)) : Buffer.byteLength(rawText, 'utf8');
-    const previewText = Buffer.byteLength(rawText, 'utf8') <= MAX_INLINE_BYTES ? rawText : rawText.slice(0, MAX_INLINE_BYTES);
+    const payloadBuffer = Buffer.from(rawText, 'utf8');
 
-    const currentBytes = bucket.blobs.reduce((s, b) => s + (Number(b.sizeBytes) || 0), 0);
-    const quotaBytes = (bucket.quotaGb || 250) * 1024 * 1024 * 1024;
-    if (currentBytes + computedSize > quotaBytes) {
-      return res.status(400).json({ success: false, error: `Upload exceeds bucket quota of ${bucket.quotaGb} GB` });
-    }
-
-    let etag = crypto.createHash('md5').update(`${cleanKey}:${computedSize}:${Date.now()}`).digest('hex');
-    const blobVisibility = visibility && ['private', 'public-read'].includes(visibility) ? visibility : bucket.visibility;
-
-    const s3 = getS3Config(bucket);
-    if (s3) {
-      const uploaded = await s3Client.putObject(s3.creds, {
-        endpoint: s3.endpoint,
-        region: s3.region,
-        bucket: s3.bucket,
-        key: cleanKey,
-        body: rawText,
-        contentType: String(contentType).trim(),
-        acl: blobVisibility,
+    try {
+      await persistUploadedBlob({
+        req,
+        bucket,
+        cleanKey,
+        payloadBuffer,
+        reportedSize: sizeBytes,
+        contentType,
+        visibility,
+        storageClass,
       });
-      if (uploaded.etag) etag = uploaded.etag;
+    } catch (uploadErr) {
+      if (uploadErr.statusCode === 400) {
+        return res.status(400).json({ success: false, error: uploadErr.message });
+      }
+      throw uploadErr;
     }
 
-    const existingIdx = bucket.blobs.findIndex((b) => b.key === cleanKey);
-    const nextBlob = {
-      key: cleanKey,
-      sizeBytes: computedSize,
-      contentType: String(contentType).trim(),
-      etag,
-      visibility: blobVisibility,
-      storageClass: ['Standard', 'Infrequent Access', 'Archive'].includes(storageClass) ? storageClass : 'Standard',
-      previewText,
-      uploadedBy: req.user._id,
-      lastModified: new Date(),
-    };
+    res.status(201).json({ success: true, data: serializeBucket(bucket, { includeBlobs: true }) });
+  } catch (err) {
+    next(err);
+  }
+};
 
-    if (existingIdx >= 0) {
-      bucket.blobs[existingIdx] = nextBlob;
-    } else {
-      bucket.blobs.push(nextBlob);
+// @desc    Upload a binary file (up to 50 MB) directly into Azure Blob or S3
+// @route   POST /api/spaces/:id/blobs/upload?key=...
+// @access  Private (scoped)
+const uploadBinaryBlob = async (req, res, next) => {
+  try {
+    const bucket = await StorageBucket.findById(req.params.id);
+    if (!bucket) {
+      return res.status(404).json({ success: false, error: 'Space bucket not found' });
     }
 
-    await bucket.save();
-    await bucket.populate('clientId', 'name tier');
+    const cleanKey = String(req.query.key || '').trim().replace(/^\/+/, '');
+    if (!cleanKey || cleanKey.includes('..')) {
+      return res.status(400).json({ success: false, error: 'A valid object key query parameter is required' });
+    }
 
-    await logAudit({
-      req,
-      clientId: bucket.clientId?._id || bucket.clientId,
-      action: 'SPACE_BLOB_UPLOADED',
-      resourceType: 'Space',
-      resourceId: bucket._id,
-      resourceName: `${bucket.name}/${cleanKey}`,
-      details: { key: cleanKey, sizeBytes: computedSize, visibility: blobVisibility },
-    });
+    const payloadBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const contentType = String(req.headers['x-upload-content-type'] || req.query.contentType || 'application/octet-stream');
+
+    try {
+      await persistUploadedBlob({
+        req,
+        bucket,
+        cleanKey,
+        payloadBuffer,
+        contentType,
+        visibility: req.query.visibility,
+        storageClass: req.query.storageClass || 'Standard',
+      });
+    } catch (uploadErr) {
+      if (uploadErr.statusCode === 400) {
+        return res.status(400).json({ success: false, error: uploadErr.message });
+      }
+      throw uploadErr;
+    }
 
     res.status(201).json({ success: true, data: serializeBucket(bucket, { includeBlobs: true }) });
   } catch (err) {
@@ -386,7 +543,19 @@ const updateBlob = async (req, res, next) => {
       return res.status(404).json({ success: false, error: 'Blob object not found' });
     }
 
-    if (visibility && ['private', 'public-read'].includes(visibility)) blob.visibility = visibility;
+    if (visibility && ['private', 'public-read'].includes(visibility)) {
+      blob.visibility = visibility;
+      const driver = getStorageDriver(bucket);
+      if (driver?.kind === 's3') {
+        await s3Client.putObjectAcl(driver.creds, {
+          endpoint: driver.endpoint,
+          region: driver.region,
+          bucket: driver.bucket,
+          key,
+          acl: visibility,
+        });
+      }
+    }
     if (storageClass && ['Standard', 'Infrequent Access', 'Archive'].includes(storageClass)) blob.storageClass = storageClass;
     blob.lastModified = new Date();
 
@@ -412,18 +581,18 @@ const deleteBlob = async (req, res, next) => {
     const key = req.query.key || req.body?.key;
     if (!key) return res.status(400).json({ success: false, error: 'Blob key is required' });
 
-    const s3 = getS3Config(bucket);
-    if (s3) {
-      await s3Client.deleteObject(s3.creds, {
-        endpoint: s3.endpoint,
-        region: s3.region,
-        bucket: s3.bucket,
+    const driver = getStorageDriver(bucket);
+    if (driver) {
+      await driver.client.deleteObject(driver.creds, {
+        endpoint: driver.endpoint,
+        region: driver.region,
+        bucket: driver.bucket,
         key,
       });
     }
 
     const idx = bucket.blobs.findIndex((b) => b.key === key);
-    if (idx < 0 && !s3) {
+    if (idx < 0 && !driver) {
       return res.status(404).json({ success: false, error: 'Blob object not found' });
     }
     if (idx >= 0) bucket.blobs.splice(idx, 1);
@@ -457,12 +626,12 @@ const presignBlob = async (req, res, next) => {
     }
     const { key, expiresInSeconds = 3600 } = req.body;
     const ttl = Math.min(86400 * 7, Math.max(60, Number(expiresInSeconds) || 3600));
-    const s3 = getS3Config(bucket);
-    if (s3 && key) {
-      const url = s3Client.getPresignedUrl(s3.creds, {
-        endpoint: s3.endpoint,
-        region: s3.region,
-        bucket: s3.bucket,
+    const driver = getStorageDriver(bucket);
+    if (driver && key) {
+      const url = driver.client.getPresignedUrl(driver.creds, {
+        endpoint: driver.endpoint,
+        region: driver.region,
+        bucket: driver.bucket,
         key,
         expiresInSeconds: ttl,
       });
@@ -537,6 +706,7 @@ module.exports = {
   updateSpace,
   deleteSpace,
   uploadBlob,
+  uploadBinaryBlob,
   updateBlob,
   deleteBlob,
   presignBlob,
