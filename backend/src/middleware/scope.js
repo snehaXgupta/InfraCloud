@@ -23,6 +23,10 @@ const allowedServerIds = (user) => (user?.assignedServers || []).map((id) => id.
 
 const hasServerRestriction = (user) => !isGlobal(user) && allowedServerIds(user).length > 0;
 
+const allowedSpaceIds = (user) => (user?.assignedSpaces || []).map((id) => id.toString());
+
+const hasSpaceRestriction = (user) => !isGlobal(user) && allowedSpaceIds(user).length > 0;
+
 const canAccessClient = (user, clientId) =>
   isGlobal(user) || (clientId != null && allowedClientIds(user).includes(clientId.toString()));
 
@@ -52,11 +56,38 @@ const serverScopeFilter = (req, field = '_id') => {
   return filter;
 };
 
-/** Filter for models that only reference a server (alerts, operations, cost snapshots). */
+/** Mongo filter restricting StorageBucket queries to the caller's clients AND optional assignedSpaces. */
+const spaceScopeFilter = (req, field = '_id') => {
+  if (isGlobal(req.user)) return {};
+  const filter = { ...clientFilter(req) };
+  if (hasSpaceRestriction(req.user)) {
+    filter[field] = { $in: req.user.assignedSpaces };
+  }
+  return filter;
+};
+
+/** Filter for models that only reference a server (operations, cost snapshots). */
 const serverFilter = async (req, field = 'serverId') => {
   if (isGlobal(req.user)) return {};
   const ids = await Server.find(serverScopeFilter(req, '_id')).distinct('_id');
   return { [field]: { $in: ids } };
+};
+
+/** Scope filter for Alert queries (supports server alerts, storage bucket alerts, and project/cost alerts). */
+const alertScopeFilter = async (req) => {
+  if (isGlobal(req.user)) return {};
+  const [serverIds, spaceIds] = await Promise.all([
+    Server.find(serverScopeFilter(req, '_id')).distinct('_id'),
+    StorageBucket.find(spaceScopeFilter(req, '_id')).distinct('_id'),
+  ]);
+  const clientIds = req.user.assignedClients || [];
+  return {
+    $or: [
+      { serverId: { $in: serverIds } },
+      { spaceId: { $in: spaceIds } },
+      { serverId: null, spaceId: null, clientId: { $in: clientIds } },
+    ],
+  };
 };
 
 // Scope resolvers per resource type returning { clientId, serverId? }
@@ -75,9 +106,10 @@ const resolvers = {
     return env ? resolvers.project(env.projectId) : null;
   },
   alert: async (id) => {
-    const alert = await Alert.findById(id).select('clientId serverId').lean();
+    const alert = await Alert.findById(id).select('clientId serverId spaceId').lean();
     if (!alert) return null;
-    if (alert.clientId) return { clientId: alert.clientId, serverId: alert.serverId };
+    if (alert.clientId) return { clientId: alert.clientId, serverId: alert.serverId, spaceId: alert.spaceId };
+    if (alert.spaceId) return resolvers.space(alert.spaceId);
     return alert.serverId ? resolvers.server(alert.serverId) : null;
   },
   operation: async (id) => {
@@ -86,7 +118,7 @@ const resolvers = {
   },
   space: async (id) => {
     const bucket = await StorageBucket.findById(id).select('clientId').lean();
-    return bucket ? { clientId: bucket.clientId } : null;
+    return bucket ? { clientId: bucket.clientId, spaceId: id } : null;
   },
   sshKey: async (id) => {
     const key = await SshKey.findById(id).select('clientId').lean();
@@ -118,6 +150,11 @@ const requireScope = (type, pickId = (req) => req.params.id) => async (req, res,
         return notFound(res);
       }
     }
+    if (resolved.spaceId && hasSpaceRestriction(req.user)) {
+      if (!allowedSpaceIds(req.user).includes(resolved.spaceId.toString())) {
+        return notFound(res);
+      }
+    }
     next();
   } catch (err) {
     next(err);
@@ -130,10 +167,14 @@ module.exports = {
   allowedClientIds,
   allowedServerIds,
   hasServerRestriction,
+  allowedSpaceIds,
+  hasSpaceRestriction,
   canAccessClient,
   canAccessServer,
   clientFilter,
   serverScopeFilter,
+  spaceScopeFilter,
   serverFilter,
+  alertScopeFilter,
   requireScope,
 };

@@ -5,7 +5,8 @@ const Client = require('../models/Client');
 const { seal, open } = require('../services/secretBox');
 const s3Client = require('../services/s3Client');
 const azureBlobClient = require('../services/azureBlobClient');
-const { clientFilter, isGlobal } = require('../middleware/scope');
+const { clientFilter, spaceScopeFilter, isGlobal } = require('../middleware/scope');
+const { evaluateBucketStorageAlert } = require('../services/thresholdAlerts');
 const { logAudit } = require('../services/auditService');
 const { JWT_SECRET } = require('../config/env');
 
@@ -70,9 +71,10 @@ const serializeBucket = (bucket, { includeBlobs = false } = {}) => {
 // @access  Private
 const listSpaces = async (req, res, next) => {
   try {
-    const filter = { ...clientFilter(req) };
+    const baseScope = spaceScopeFilter(req);
+    const filter = { ...baseScope };
     if (req.query.clientId && mongoose.isValidObjectId(req.query.clientId)) {
-      filter.$and = [clientFilter(req), { clientId: req.query.clientId }];
+      filter.$and = [baseScope, { clientId: req.query.clientId }];
     }
 
     const buckets = await StorageBucket.find(filter)
@@ -421,6 +423,7 @@ const persistUploadedBlob = async ({
 
   await bucket.save();
   await bucket.populate('clientId', 'name tier');
+  evaluateBucketStorageAlert(bucket).catch(() => {});
 
   await logAudit({
     req,

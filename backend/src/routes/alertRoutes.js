@@ -8,6 +8,7 @@ const {
   createAlert,
   testSMTPAlert,
   simulateAlert,
+  checkAlertsNow,
 } = require('../controllers/alertController');
 const { protect, authorize, ROLES: R } = require('../middleware/auth');
 const { requireScope } = require('../middleware/scope');
@@ -18,6 +19,7 @@ const ALERT_RESPONDERS = [R.ADMIN, R.DEVOPS, R.PROJECT_ADMIN, R.CLIENT_ADMIN];
 
 router.post('/test-smtp', authorize(R.ADMIN), testSMTPAlert);
 router.post('/simulate', authorize(R.ADMIN), simulateAlert);
+router.post('/check-now', authorize(R.ADMIN, R.DEVOPS, R.CLIENT_ADMIN), checkAlertsNow);
 
 router.route('/')
   .get(getAlerts)

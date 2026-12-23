@@ -1,6 +1,7 @@
 const Alert = require('../models/Alert');
 const { logAudit } = require('../services/auditService');
-const { serverFilter } = require('../middleware/scope');
+const { alertScopeFilter } = require('../middleware/scope');
+const { sweepExtendedAlerts } = require('../services/thresholdAlerts');
 
 // @desc    Get all alerts with filtering
 // @route   GET /api/alerts
@@ -15,8 +16,9 @@ const getAlerts = async (req, res, next) => {
     if (status && status !== 'all') query.status = status;
     if (metric && metric !== 'all') query.metric = metric;
 
-    const alerts = await Alert.find({ $and: [query, await serverFilter(req)] })
+    const alerts = await Alert.find({ $and: [query, await alertScopeFilter(req)] })
       .populate('serverId', 'name hostname provider region status')
+      .populate('spaceId', 'name provider region')
       .populate('clientId', 'name')
       .populate('projectId', 'name')
       .populate('environmentId', 'name type')
@@ -340,6 +342,18 @@ const testSMTPAlert = async (req, res, next) => {
   }
 };
 
+// @desc    Trigger extended alert checks immediately (storage, SSL, website HTTP, cost spike)
+// @route   POST /api/alerts/check-now
+// @access  Private (Platform Admin, DevOps, Client Admin)
+const checkAlertsNow = async (req, res, next) => {
+  try {
+    const result = await sweepExtendedAlerts();
+    res.json({ success: true, data: result });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getAlerts,
   getAlertById,
@@ -348,4 +362,5 @@ module.exports = {
   createAlert,
   testSMTPAlert,
   simulateAlert,
+  checkAlertsNow,
 };

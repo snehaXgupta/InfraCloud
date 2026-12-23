@@ -27,6 +27,7 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
   const { user } = useAuth();
   const { success, error: showError } = useToast();
   const [plan, setPlan] = useState(null);
+  const [windowDays, setWindowDays] = useState(7);
   const [isLoading, setIsLoading] = useState(false);
   const [selected, setSelected] = useState(null);
   const [reason, setReason] = useState('');
@@ -43,11 +44,11 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
 
   const canRequest = REQUESTER_ROLES.includes(user?.role);
 
-  const loadPlan = async () => {
+  const loadPlan = async (daysOverride = windowDays) => {
     if (!server?._id) return;
     setIsLoading(true);
     try {
-      const res = await api.get(`/servers/${server._id}/resize-options`);
+      const res = await api.get(`/servers/${server._id}/resize-options?days=${daysOverride}`);
       const data = res.data.data;
       setPlan(data);
       setSelected(data.candidates.find((c) => c.recommended)?.type || null);
@@ -67,6 +68,7 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
   useEffect(() => {
     if (!isOpen || !server?._id) return;
     setPlan(null);
+    setWindowDays(7);
     setCreated(null);
     setReason('');
     setScheduledFor('');
@@ -74,7 +76,7 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
     setSelectedIntId('');
     setInstances([]);
     setSelectedInstId('');
-    loadPlan();
+    loadPlan(7);
   }, [isOpen, server?._id]);
 
   useEffect(() => {
@@ -188,17 +190,43 @@ export const ResizeServerModal = ({ isOpen, server, onClose, onResizeCompleted }
         </div>
       ) : (
         <form onSubmit={submit} className="space-y-5 text-xs text-slate-700 dark:text-slate-300">
+          {/* Observation window selector */}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-[11px] font-mono text-slate-500 dark:text-[#888888]">
+              Observation window for utilization recommendation:
+            </span>
+            <div className="flex gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#111111] border border-slate-200 dark:border-[#222222]">
+              {[7, 30, 90].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => {
+                    setWindowDays(d);
+                    loadPlan(d);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-mono cursor-pointer transition-colors ${
+                    windowDays === d
+                      ? 'bg-white dark:bg-[#222222] text-slate-900 dark:text-white font-semibold'
+                      : 'text-slate-500 dark:text-[#888888] hover:text-black dark:hover:text-white'
+                  }`}
+                >
+                  {d}d
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Current state */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <Stat label="Current plan" value={plan.current.type || '—'} hint={`${plan.current.vcpu ?? '—'} vCPU · ${plan.current.ramGb ?? '—'} GB RAM`} />
             <Stat label="Current price" value={`${money(plan.current.priceMonthly)}/mo`} hint={plan.current.priceSource.replace('-', ' ')} />
             <Stat
-              label="CPU · 7 days"
+              label={`CPU · ${plan.windowDays || windowDays} days`}
               value={plan.utilization ? `${plan.utilization.p95Cpu ?? '—'}% p95` : 'No data'}
               hint={plan.utilization ? `avg ${plan.utilization.avgCpu ?? '—'}%` : 'needs the agent'}
             />
             <Stat
-              label="Memory · 7 days"
+              label={`Memory · ${plan.windowDays || windowDays} days`}
               value={plan.utilization ? `${plan.utilization.p95Memory ?? '—'}% p95` : 'No data'}
               hint={plan.utilization ? `avg ${plan.utilization.avgMemory ?? '—'}%` : 'needs the agent'}
             />

@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Sliders,
   Server,
+  Database,
   Trash2,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
@@ -124,12 +125,24 @@ const ToggleSwitch = ({ checked, onChange, disabled }) => (
   </button>
 );
 
-const ClientScopePicker = ({ role, clients, servers = [], value = [], serverValue = [], onChange, onServerChange }) => {
+const ClientScopePicker = ({
+  role,
+  clients,
+  servers = [],
+  spaces = [],
+  value = [],
+  serverValue = [],
+  spaceValue = [],
+  onChange,
+  onServerChange,
+  onSpaceChange,
+}) => {
   if (GLOBAL_ROLES.includes(role)) {
-    return <p className="text-[11px] text-slate-400">This role can see every client and server.</p>;
+    return <p className="text-[11px] text-slate-400">This role can see every client, server, and storage space.</p>;
   }
   const selectedClients = new Set(value.map(String));
   const selectedServers = new Set(serverValue.map(String));
+  const selectedSpaces = new Set(spaceValue.map(String));
 
   const toggleClient = (id) => {
     const next = new Set(selectedClients);
@@ -137,12 +150,18 @@ const ClientScopePicker = ({ role, clients, servers = [], value = [], serverValu
     const nextArr = [...next];
     onChange(nextArr);
     if (onServerChange) {
-      // Remove any selected servers whose client was unchecked
       const validServerIds = serverValue.filter((sid) => {
         const srv = servers.find((s) => String(s._id) === String(sid));
         return srv && next.has(String(srv.clientId?._id || srv.clientId));
       });
       if (validServerIds.length !== serverValue.length) onServerChange(validServerIds);
+    }
+    if (onSpaceChange) {
+      const validSpaceIds = spaceValue.filter((bid) => {
+        const sp = spaces.find((b) => String(b._id) === String(bid));
+        return sp && next.has(String(sp.clientId?._id || sp.clientId));
+      });
+      if (validSpaceIds.length !== spaceValue.length) onSpaceChange(validSpaceIds);
     }
   };
 
@@ -153,8 +172,18 @@ const ClientScopePicker = ({ role, clients, servers = [], value = [], serverValu
     onServerChange([...next]);
   };
 
+  const toggleSpace = (id) => {
+    if (!onSpaceChange) return;
+    const next = new Set(selectedSpaces);
+    next.has(id) ? next.delete(id) : next.add(id);
+    onSpaceChange([...next]);
+  };
+
   const candidateServers = servers.filter((s) =>
     selectedClients.has(String(s.clientId?._id || s.clientId))
+  );
+  const candidateSpaces = spaces.filter((b) =>
+    selectedClients.has(String(b.clientId?._id || b.clientId))
   );
 
   return (
@@ -215,6 +244,45 @@ const ClientScopePicker = ({ role, clients, servers = [], value = [], serverValu
           )}
         </div>
       )}
+
+      {selectedClients.size > 0 && (
+        <div className="space-y-1.5 p-2.5 rounded-lg bg-slate-50 dark:bg-[#090909] border border-slate-200 dark:border-[#1e1e1e]">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#888] flex items-center gap-1.5">
+              <Database className="w-3 h-3" />
+              3. Storage Space Access (Optional Restriction)
+            </span>
+            {selectedSpaces.size > 0 && onSpaceChange && (
+              <button
+                type="button"
+                onClick={() => onSpaceChange([])}
+                className="text-[10px] font-mono text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                Allow all ({candidateSpaces.length})
+              </button>
+            )}
+          </div>
+          {candidateSpaces.length === 0 ? (
+            <p className="text-[11px] text-slate-500">No storage buckets in the selected client(s) yet.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-32 overflow-y-auto">
+                {candidateSpaces.map((b) => (
+                  <label key={b._id} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input type="checkbox" checked={selectedSpaces.has(String(b._id))} onChange={() => toggleSpace(String(b._id))} />
+                    <span className="truncate font-mono">{b.name}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-[#777]">
+                {selectedSpaces.size === 0
+                  ? `Unchecked = access to ALL ${candidateSpaces.length} storage bucket(s).`
+                  : `Restricted to ${selectedSpaces.size} storage bucket(s) only.`}
+              </p>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -233,6 +301,7 @@ export const UsersPage = () => {
   const [roleMatrix, setRoleMatrix] = useState({});
   const [clients, setClients] = useState([]);
   const [servers, setServers] = useState([]);
+  const [spaces, setSpaces] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
@@ -245,6 +314,7 @@ export const UsersPage = () => {
     role: 'Client Viewer',
     assignedClients: [],
     assignedServers: [],
+    assignedSpaces: [],
     customPermissions: { ...DEFAULT_ROLE_PERMS['Client Viewer'] },
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -276,6 +346,10 @@ export const UsersPage = () => {
       .get('/servers')
       .then((res) => setServers(res.data?.data || []))
       .catch(() => setServers([]));
+    api
+      .get('/spaces')
+      .then((res) => setSpaces(res.data?.data || []))
+      .catch(() => setSpaces([]));
   }, []);
 
   const clientNames = (u) => {
@@ -298,6 +372,7 @@ export const UsersPage = () => {
       role,
       assignedClients: isGlobalAdmin ? [] : (currentUser?.assignedClients || []),
       assignedServers: [],
+      assignedSpaces: [],
       customPermissions: { ...defaults },
     });
     setIsAddUserOpen(true);
@@ -386,6 +461,7 @@ export const UsersPage = () => {
         status: editingUser.status,
         assignedClients: GLOBAL_ROLES.includes(editingUser.role) ? [] : editingUser.assignedClients || [],
         assignedServers: GLOBAL_ROLES.includes(editingUser.role) ? [] : editingUser.assignedServers || [],
+        assignedSpaces: GLOBAL_ROLES.includes(editingUser.role) ? [] : editingUser.assignedSpaces || [],
         customPermissions: editingUser.customPermissions,
         ...(editingUser.newPassword ? { password: editingUser.newPassword } : {}),
       });
@@ -658,10 +734,13 @@ export const UsersPage = () => {
               role={formData.role}
               clients={clients}
               servers={servers}
+              spaces={spaces}
               value={formData.assignedClients}
               serverValue={formData.assignedServers}
+              spaceValue={formData.assignedSpaces}
               onChange={(assignedClients) => setFormData({ ...formData, assignedClients })}
               onServerChange={(assignedServers) => setFormData({ ...formData, assignedServers })}
+              onSpaceChange={(assignedSpaces) => setFormData({ ...formData, assignedSpaces })}
             />
           </div>
 
@@ -790,10 +869,13 @@ export const UsersPage = () => {
               role={editingUser?.role}
               clients={clients}
               servers={servers}
+              spaces={spaces}
               value={editingUser?.assignedClients}
               serverValue={editingUser?.assignedServers}
+              spaceValue={editingUser?.assignedSpaces}
               onChange={(assignedClients) => setEditingUser({ ...editingUser, assignedClients })}
               onServerChange={(assignedServers) => setEditingUser({ ...editingUser, assignedServers })}
+              onSpaceChange={(assignedSpaces) => setEditingUser({ ...editingUser, assignedSpaces })}
             />
           </div>
 

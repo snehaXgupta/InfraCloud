@@ -11,7 +11,7 @@ const connectDB = require('./config/db');
 const errorHandler = require('./middleware/error');
 const { nosqlSanitize } = require('./middleware/security');
 const { isPrometheusUp } = require('./services/prometheusService');
-const { startHeartbeatSweeper } = require('./services/thresholdAlerts');
+const { startHeartbeatSweeper, startExtendedAlertSweeper } = require('./services/thresholdAlerts');
 const { startCostIngestion } = require('./services/costService');
 const { startResizeWorker } = require('./services/resizeWorker');
 const { startOperationSweeper } = require('./services/operationJobs');
@@ -153,6 +153,8 @@ initSSHBridge(server);
 
 // Mark silent live agents offline and raise heartbeat alerts
 startHeartbeatSweeper();
+// Check Storage quota, Website HTTP/Latency, SSL Expiry, and Cost Spikes periodically
+startExtendedAlertSweeper();
 
 // Hourly cost accrual into cost_snapshots (pages never call billing APIs)
 startCostIngestion();

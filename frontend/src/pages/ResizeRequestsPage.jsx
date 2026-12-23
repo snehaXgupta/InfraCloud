@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Sliders, CheckCircle2, XCircle, Loader2, Circle, MinusCircle } from 'lucide-react';
+import { Sliders, CheckCircle2, XCircle, Loader2, Circle, MinusCircle, Sparkles, Database, Server } from 'lucide-react';
 import { Button } from '../components/common/Button';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { useAuth } from '../context/AuthContext';
@@ -126,6 +126,9 @@ export const ResizeRequestsPage = () => {
   const [filter, setFilter] = useState('recent');
   const [requests, setRequests] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [optDays, setOptDays] = useState(30);
+  const [insights, setInsights] = useState(null);
+  const [loadingInsights, setLoadingInsights] = useState(true);
 
   const load = async () => {
     try {
@@ -137,6 +140,22 @@ export const ResizeRequestsPage = () => {
       setIsLoading(false);
     }
   };
+
+  const loadInsights = async (days = optDays) => {
+    setLoadingInsights(true);
+    try {
+      const res = await api.get(`/resize-requests/insights?days=${days}`);
+      if (res.data?.success) setInsights(res.data.data);
+    } catch {
+      setInsights(null);
+    } finally {
+      setLoadingInsights(false);
+    }
+  };
+
+  useEffect(() => {
+    loadInsights(optDays);
+  }, [optDays]);
 
   useEffect(() => {
     setIsLoading(true);
@@ -201,6 +220,82 @@ export const ResizeRequestsPage = () => {
           Open a server and click <b>Resize</b> to request one.
         </div>
       )}
+
+      {/* Intelligent 7/30/90-day Compute & Unused Storage Optimization */}
+      <div className="rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-[#1f1f1f] pb-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-emerald-500" />
+              Infrastructure Optimization &amp; Unused Storage Cleanup
+            </h2>
+            <p className="text-[11px] text-slate-500 dark:text-[#888888] mt-0.5">
+              Advisory recommendations only — no server is resized or bucket deleted without explicit approval.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#111111] border border-slate-200 dark:border-[#222222] text-xs">
+              {[7, 30, 90].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setOptDays(d)}
+                  className={`px-2.5 py-0.5 rounded text-xs font-mono cursor-pointer transition-colors ${
+                    optDays === d
+                      ? 'bg-white dark:bg-[#222222] text-slate-900 dark:text-white font-semibold'
+                      : 'text-slate-500 dark:text-[#888888]'
+                  }`}
+                >
+                  {d}d
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {loadingInsights ? (
+          <LoadingSpinner label={`Analyzing ${optDays}-day utilization & storage...`} />
+        ) : !insights || insights.summary.totalRecommendations === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-[#888888] py-3">
+            All monitored servers and storage buckets look right-sized over the last {optDays} days.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {insights.summary.estimatedMonthlySavings > 0 && (
+              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-600 dark:text-emerald-300 font-mono">
+                Potential savings identified ({optDays}d window): ~{money(insights.summary.estimatedMonthlySavings, insights.currency)}/month
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[...insights.serverRecommendations, ...insights.storageRecommendations].map((item) => (
+                <div
+                  key={`${item.resourceType}:${item.id}:${item.signal}`}
+                  className="p-4 rounded-xl border border-slate-200 dark:border-[#1f1f1f] bg-slate-50 dark:bg-[#050505] space-y-1.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <Link
+                      to={item.resourceType === 'server' ? `/servers/${item.id}` : '/spaces'}
+                      className="font-bold text-slate-900 dark:text-white hover:underline flex items-center gap-1.5"
+                    >
+                      {item.resourceType === 'server' ? <Server className="w-3.5 h-3.5 text-slate-400" /> : <Database className="w-3.5 h-3.5 text-slate-400" />}
+                      <span>{item.name}</span>
+                    </Link>
+                    <span className="px-2 py-0.5 rounded border border-slate-200 dark:border-[#262626] text-[10px] font-mono text-slate-500">
+                      {item.confidence} confidence
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-amber-600 dark:text-amber-300">{item.signal}</div>
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">{item.recommendation}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-[#888888]">
+                    Evidence: {item.evidence} · {item.impact}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

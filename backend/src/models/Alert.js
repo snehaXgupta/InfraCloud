@@ -5,7 +5,13 @@ const alertSchema = new mongoose.Schema(
     serverId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Server',
-      required: [true, 'Alert must be linked to a Server'],
+    },
+    spaceId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'StorageBucket',
+    },
+    domain: {
+      type: String,
     },
     clientId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -26,7 +32,26 @@ const alertSchema = new mongoose.Schema(
     },
     metric: {
       type: String,
-      enum: ['CPU', 'Memory', 'Disk', 'Heartbeat', 'Server Down', 'Replica', 'Sync', 'Agent', 'Cost', 'Network', 'Process Crash', 'Replication Delay'],
+      enum: [
+        'CPU',
+        'Memory',
+        'Disk',
+        'Heartbeat',
+        'Server Down',
+        'Replica',
+        'Sync',
+        'Agent',
+        'Cost',
+        'Cost Spike',
+        'Network',
+        'Process Crash',
+        'Replication Delay',
+        'Storage',
+        'Website Down',
+        'HTTP 500',
+        'High Response Time',
+        'SSL Expiry',
+      ],
       required: [true, 'Please specify alert metric'],
     },
     currentValue: {

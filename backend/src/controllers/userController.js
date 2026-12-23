@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const Client = require('../models/Client');
 const Server = require('../models/Server');
+const StorageBucket = require('../models/StorageBucket');
 const { getAllRolePermissions, getUserEffectivePermissions } = require('../services/rolePermissionService');
 const { logAudit } = require('../services/auditService');
 const { GLOBAL_ROLES, allowedClientIds } = require('../middleware/scope');
@@ -29,6 +30,20 @@ const resolveServerIds = async (ids, clientIds = []) => {
     query.clientId = { $in: clientIds };
   }
   const found = await Server.find(query).distinct('_id').catch(() => null);
+  return found && found.length === unique.length ? found : null;
+};
+
+// Validates a list of storage bucket ids and ensures they belong to the user's assignedClients.
+const resolveSpaceIds = async (ids, clientIds = []) => {
+  if (ids === undefined) return undefined;
+  if (!Array.isArray(ids)) return null;
+  const unique = [...new Set(ids.map(String))];
+  if (unique.length === 0) return [];
+  const query = { _id: { $in: unique } };
+  if (Array.isArray(clientIds) && clientIds.length > 0) {
+    query.clientId = { $in: clientIds };
+  }
+  const found = await StorageBucket.find(query).distinct('_id').catch(() => null);
   return found && found.length === unique.length ? found : null;
 };
 
@@ -141,6 +156,17 @@ const updateUserRole = async (req, res, next) => {
       });
     }
 
+    const assignedSpaces = await resolveSpaceIds(
+      req.body.assignedSpaces,
+      GLOBAL_ROLES.includes(nextRole) ? [] : nextClients
+    );
+    if (assignedSpaces === null) {
+      return res.status(400).json({
+        success: false,
+        error: 'assignedSpaces must be existing storage bucket ids belonging to the assigned clients',
+      });
+    }
+
     const previousRole = user.role;
     const previousClients = (user.assignedClients || []).map(String);
     const previousServers = (user.assignedServers || []).map(String);
@@ -150,13 +176,19 @@ const updateUserRole = async (req, res, next) => {
     if (GLOBAL_ROLES.includes(user.role)) {
       user.assignedClients = [];
       user.assignedServers = [];
+      user.assignedSpaces = [];
     } else {
       if (assignedClients !== undefined) user.assignedClients = assignedClients;
       if (assignedServers !== undefined) user.assignedServers = assignedServers;
-      // Drop any stale assignedServers no longer in assignedClients
+      if (assignedSpaces !== undefined) user.assignedSpaces = assignedSpaces;
+      // Drop any stale assignedServers / assignedSpaces no longer in assignedClients
       if (assignedClients !== undefined && assignedServers === undefined && user.assignedServers?.length) {
         const valid = await resolveServerIds(user.assignedServers, user.assignedClients);
         user.assignedServers = valid || [];
+      }
+      if (assignedClients !== undefined && assignedSpaces === undefined && user.assignedSpaces?.length) {
+        const validSpaces = await resolveSpaceIds(user.assignedSpaces, user.assignedClients);
+        user.assignedSpaces = validSpaces || [];
       }
     }
     if (customPermissions !== undefined) {
@@ -255,6 +287,13 @@ const createUser = async (req, res, next) => {
         error: 'assignedServers must be existing server ids belonging to the assigned clients',
       });
     }
+    const assignedSpaces = await resolveSpaceIds(req.body.assignedSpaces, effectiveClients);
+    if (assignedSpaces === null) {
+      return res.status(400).json({
+        success: false,
+        error: 'assignedSpaces must be existing storage bucket ids belonging to the assigned clients',
+      });
+    }
 
     const userExists = await User.findOne({ email: String(email || '').toLowerCase().trim() });
     if (userExists) {
@@ -275,6 +314,7 @@ const createUser = async (req, res, next) => {
       role: targetRole,
       assignedClients: effectiveClients,
       assignedServers: GLOBAL_ROLES.includes(targetRole) ? [] : (assignedServers || []),
+      assignedSpaces: GLOBAL_ROLES.includes(targetRole) ? [] : (assignedSpaces || []),
       customPermissions: sanitizeCustomPerms(customPermissions),
     });
 
@@ -311,6 +351,7 @@ const createUser = async (req, res, next) => {
         status: user.status,
         assignedClients: user.assignedClients,
         assignedServers: user.assignedServers,
+        assignedSpaces: user.assignedSpaces,
         customPermissions: user.customPermissions,
         effectivePermissions: enriched.effectivePermissions,
       },

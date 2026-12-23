@@ -59,6 +59,13 @@ const userSchema = new mongoose.Schema(
         ref: 'Server',
       },
     ],
+    // Optional per-bucket restriction within assignedClients. Empty = all spaces in assignedClients.
+    assignedSpaces: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'StorageBucket',
+      },
+    ],
     lastLogin: {
       type: Date,
       default: Date.now,

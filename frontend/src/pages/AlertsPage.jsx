@@ -364,14 +364,26 @@ export const AlertsPage = () => {
                       <SeverityBadge severity={alert.severity} />
                     </td>
                     <td className="px-5 py-4 font-sans">
-                      <Link
-                        to={`/servers/${alert.serverId?._id}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="font-semibold text-slate-900 dark:text-white hover:text-black dark:hover:text-white transition-colors"
-                      >
-                        {alert.serverId?.name || 'Server Node'}
-                      </Link>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-[#888888]">{alert.serverId?.hostname}</div>
+                      {alert.spaceId ? (
+                        <Link
+                          to="/spaces"
+                          onClick={(e) => e.stopPropagation()}
+                          className="font-semibold text-slate-900 dark:text-white hover:text-black dark:hover:text-white transition-colors"
+                        >
+                          Space: {alert.spaceId.name}
+                        </Link>
+                      ) : (
+                        <Link
+                          to={`/servers/${alert.serverId?._id}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="font-semibold text-slate-900 dark:text-white hover:text-black dark:hover:text-white transition-colors"
+                        >
+                          {alert.serverId?.name || 'Resource'}
+                        </Link>
+                      )}
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-[#888888]">
+                        {alert.domain || alert.spaceId?.provider || alert.serverId?.hostname}
+                      </div>
                     </td>
                     <td className="px-5 py-4">
                       <span className="font-semibold text-slate-900 dark:text-white">{alert.metric}:</span>{' '}

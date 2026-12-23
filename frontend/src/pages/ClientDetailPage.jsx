@@ -38,6 +38,7 @@ export const ClientDetailPage = () => {
 
   const [client, setClient] = useState(null);
   const [members, setMembers] = useState([]);
+  const [clientSpaces, setClientSpaces] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAddProjectOpen, setIsAddProjectOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -69,10 +70,14 @@ export const ClientDetailPage = () => {
   const fetchMembers = async () => {
     if (!canEdit) return;
     try {
-      const res = await api.get(`/users?clientId=${id}`);
-      if (res.data?.success) {
-        setMembers(res.data.data || []);
+      const [usersRes, spacesRes] = await Promise.all([
+        api.get(`/users?clientId=${id}`),
+        api.get(`/spaces?clientId=${id}`).catch(() => ({ data: { data: [] } })),
+      ]);
+      if (usersRes.data?.success) {
+        setMembers(usersRes.data.data || []);
       }
+      setClientSpaces(spacesRes.data?.data || []);
     } catch (_) {
       setMembers([]);
     }
@@ -490,6 +495,7 @@ export const ClientDetailPage = () => {
         clientId={client._id}
         workspaceLabel={entityLabel}
         servers={client.servers || []}
+        spaces={clientSpaces}
         member={memberModalState.member}
         onClose={() => setMemberModalState({ open: false, member: null })}
         onSaved={() => fetchMembers()}

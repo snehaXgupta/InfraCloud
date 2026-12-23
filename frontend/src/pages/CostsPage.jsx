@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { DollarSign, RefreshCw, Upload, Pencil, Check, X, Table2, BarChart3 } from 'lucide-react';
+import { DollarSign, RefreshCw, Upload, Download, FileSpreadsheet, FileText, Pencil, Check, X, Table2, BarChart3 } from 'lucide-react';
 import { Modal } from '../components/common/Modal';
 import { Button } from '../components/common/Button';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
@@ -139,6 +139,77 @@ export const CostsPage = () => {
     }
   };
 
+  const escapeCsv = (val) => {
+    const s = String(val ?? '');
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+
+  const triggerDownload = (blob, filename) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const exportCsv = () => {
+    if (!data) return;
+    const rows = [
+      ['InfraCloud Cost Report', monthName(month), data.currency || 'USD'],
+      ['Month To Date / Total', data.totals?.amount ?? 0, data.totals?.label || ''],
+      ['Forecast / Final', data.totals?.forecast ?? 0, data.isCurrentMonth ? 'Forecast' : data.totals?.label || ''],
+      [],
+      ['Server', 'Client', 'Project', 'Provider', 'Plan', 'Monthly Rate', 'Rate Source', 'Accrued Amount', 'Basis', 'Forecast'],
+      ...(data.servers || []).map((s) => [
+        s.name,
+        s.client?.name || '',
+        s.project?.name || '',
+        s.provider || '',
+        s.instanceType || '',
+        s.monthlyRate ?? '',
+        RATE_SOURCES[s.rateSource] || s.rateSource || '',
+        s.amount ?? 0,
+        s.label || '',
+        s.forecast ?? 0,
+      ]),
+    ];
+    const csv = rows.map((r) => r.map(escapeCsv).join(',')).join('\r\n');
+    triggerDownload(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `infracloud-costs-${month}.csv`);
+    success(`Exported CSV report for ${month}`);
+  };
+
+  const exportExcel = () => {
+    if (!data) return;
+    const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const serverRows = (data.servers || [])
+      .map(
+        (s) => `<tr><td>${escHtml(s.name)}</td><td>${escHtml(s.client?.name || '')}</td><td>${escHtml(s.project?.name || '')}</td><td>${escHtml(s.provider || '')}</td><td>${escHtml(s.instanceType || '')}</td><td>${s.monthlyRate ?? ''}</td><td>${s.amount ?? 0}</td><td>${escHtml(s.label || '')}</td><td>${s.forecast ?? 0}</td></tr>`
+      )
+      .join('');
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>table{border-collapse:collapse;font-family:sans-serif;font-size:12px}th,td{border:1px solid #ccc;padding:6px 8px}th{background:#f3f4f6;font-weight:bold}</style></head><body><h2>InfraCloud Cost Report - ${escHtml(monthName(month))} (${escHtml(data.currency || 'USD')})</h2><table><tr><th>Month Total</th><td>${data.totals?.amount ?? 0}</td><th>Basis</th><td>${escHtml(data.totals?.label || '')}</td><th>Forecast</th><td>${data.totals?.forecast ?? 0}</td></tr></table><br/><table><thead><tr><th>Server</th><th>Client</th><th>Project</th><th>Provider</th><th>Plan</th><th>Monthly Rate</th><th>Accrued Amount</th><th>Basis</th><th>Forecast</th></tr></thead><tbody>${serverRows}</tbody></table></body></html>`;
+    triggerDownload(new Blob([html], { type: 'application/vnd.ms-excel;charset=utf-8;' }), `infracloud-costs-${month}.xls`);
+    success(`Exported Excel report for ${month}`);
+  };
+
+  const exportPdf = () => {
+    if (!data) return;
+    const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const rows = (data.servers || [])
+      .map(
+        (s) => `<tr><td>${escHtml(s.name)}</td><td>${escHtml(s.client?.name || '—')}</td><td>${escHtml(s.provider || '—')}</td><td>${escHtml(s.instanceType || '—')}</td><td class="num">${escHtml(money(s.amount))}</td><td>${escHtml(s.label || '—')}</td><td class="num">${escHtml(money(s.forecast))}</td></tr>`
+      )
+      .join('');
+    const win = window.open('', '_blank', 'width=960,height=720');
+    if (!win) return showError('Pop-up blocked — allow pop-ups to export PDF');
+    win.document.write(`<!DOCTYPE html><html><head><title>InfraCloud Cost Report - ${escHtml(month)}</title><style>body{font-family:system-ui,sans-serif;padding:28px;color:#111}h1{font-size:20px;margin:0 0 4px}p.sub{color:#555;font-size:12px;margin:0 0 18px}.cards{display:flex;gap:16px;margin-bottom:20px}.card{border:1px solid #ddd;border-radius:8px;padding:12px 16px;min-width:160px}.label{font-size:11px;color:#666}.val{font-size:18px;font-weight:700;margin-top:4px}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border-bottom:1px solid #e5e7eb;padding:8px 6px;text-align:left}th{font-size:10px;text-transform:uppercase;color:#666}.num{text-align:right;font-family:monospace}@media print{body{padding:10px}}</style></head><body><h1>InfraCloud Cost Report · ${escHtml(monthName(month))}</h1><p class="sub">Currency: ${escHtml(data.currency || 'USD')} · Generated ${escHtml(new Date().toLocaleString())}</p><div class="cards"><div class="card"><div class="label">${data.isCurrentMonth ? 'Month to date' : 'Month total'}</div><div class="val">${escHtml(money(data.totals?.amount))}</div></div><div class="card"><div class="label">Forecast</div><div class="val">${escHtml(money(data.totals?.forecast))}</div></div><div class="card"><div class="label">Servers</div><div class="val">${(data.servers || []).length}</div></div></div><table><thead><tr><th>Server</th><th>Client</th><th>Provider</th><th>Plan</th><th class="num">Amount</th><th>Basis</th><th class="num">Forecast</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
+  };
+
   const saveRate = async (serverId, value) => {
     try {
       const monthlyRate = value === '' ? null : Number(value);
@@ -207,6 +278,15 @@ export const CostsPage = () => {
               <option key={m} value={m}>{monthName(m)}</option>
             ))}
           </select>
+          <Button size="sm" variant="outline" onClick={exportCsv} leftIcon={<Download className="w-3.5 h-3.5" />}>
+            CSV
+          </Button>
+          <Button size="sm" variant="outline" onClick={exportExcel} leftIcon={<FileSpreadsheet className="w-3.5 h-3.5" />}>
+            Excel
+          </Button>
+          <Button size="sm" variant="outline" onClick={exportPdf} leftIcon={<FileText className="w-3.5 h-3.5" />}>
+            PDF
+          </Button>
           {canManage && (
             <>
               <Button size="sm" variant="secondary" onClick={syncNow} disabled={isSyncing} leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />}>

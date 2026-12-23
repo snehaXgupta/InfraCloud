@@ -1,8 +1,8 @@
 const Server = require('../models/Server');
 const ResizeRequest = require('../models/ResizeRequest');
-const { buildResizePlan, ACTIVE_STATUSES } = require('../services/resizePlanner');
+const { buildResizePlan, getOptimizationFleetInsights, ACTIVE_STATUSES } = require('../services/resizePlanner');
 const { initialSteps } = require('../services/resizeWorker');
-const { clientFilter, canAccessClient, isGlobal, hasServerRestriction, allowedServerIds } = require('../middleware/scope');
+const { clientFilter, spaceScopeFilter, serverScopeFilter, canAccessClient, isGlobal, hasServerRestriction, allowedServerIds } = require('../middleware/scope');
 const { ROLES: R } = require('../middleware/auth');
 const { logAudit } = require('../services/auditService');
 
@@ -15,13 +15,29 @@ const populateRequest = (q) =>
   q.populate('requestedBy', 'name email role').populate('serverId', 'name status instanceType provider');
 
 // @desc    Resize plan: current plan, usage, candidate sizes with cost difference, rules
-// @route   GET /api/servers/:id/resize-options
+// @route   GET /api/servers/:id/resize-options?days=7|30|90
 // @access  Private (scoped)
 const getResizeOptions = async (req, res, next) => {
   try {
     const server = await loadServer(req.params.id);
     if (!server) return res.status(404).json({ success: false, error: 'Server not found' });
-    res.json({ success: true, data: await buildResizePlan(server) });
+    res.json({ success: true, data: await buildResizePlan(server, req.query.days) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Fleet-wide 7/30/90-day optimization & unused storage cleanup insights
+// @route   GET /api/resize-requests/insights?days=7|30|90
+// @access  Private (scoped)
+const getOptimizationInsights = async (req, res, next) => {
+  try {
+    const data = await getOptimizationFleetInsights({
+      serverQuery: serverScopeFilter(req, '_id'),
+      spaceQuery: spaceScopeFilter(req, '_id'),
+      days: req.query.days || 30,
+    });
+    res.json({ success: true, data });
   } catch (error) {
     next(error);
   }
@@ -229,6 +245,7 @@ const cancelResizeRequest = async (req, res, next) => {
 
 module.exports = {
   getResizeOptions,
+  getOptimizationInsights,
   createResizeRequest,
   listResizeRequests,
   getResizeRequest,

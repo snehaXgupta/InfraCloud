@@ -195,8 +195,10 @@ const getServerMetrics = async (serverId, timeRange = '1h') => {
 const getUtilization = async (serverId, days = 7) => {
   const id = String(serverId);
   if (!OBJECT_ID.test(id)) throw new Error('Invalid server id');
+  const d = [7, 30, 90].includes(Number(days)) ? Number(days) : 7;
+  const subStep = d >= 90 ? '1h' : d >= 30 ? '15m' : '5m';
   const e = expressions(id, 60);
-  const win = `[${days}d:5m]`;
+  const win = `[${d}d:${subStep}]`;
   const [avgCpu, p95Cpu, avgMemory, p95Memory] = await Promise.all([
     instant(`avg_over_time((${e.cpu})${win})`),
     instant(`quantile_over_time(0.95, (${e.cpu})${win})`),
@@ -204,7 +206,7 @@ const getUtilization = async (serverId, days = 7) => {
     instant(`quantile_over_time(0.95, (${e.memory})${win})`),
   ]);
   if (avgCpu == null && avgMemory == null) return null;
-  return { avgCpu: round(avgCpu), p95Cpu: round(p95Cpu), avgMemory: round(avgMemory), p95Memory: round(p95Memory), days };
+  return { avgCpu: round(avgCpu), p95Cpu: round(p95Cpu), avgMemory: round(avgMemory), p95Memory: round(p95Memory), days: d };
 };
 
 const isPrometheusUp = async () => {

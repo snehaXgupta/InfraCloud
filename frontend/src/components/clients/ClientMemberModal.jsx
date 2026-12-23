@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Plus, Save, Server, Shield } from 'lucide-react';
+import { Eye, EyeOff, Plus, Save, Server, Shield, Database } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { DEFAULT_ROLE_PERMS, MODULES_DEFINITION } from '../../pages/UsersPage';
@@ -43,6 +43,7 @@ export const ClientMemberModal = ({
   clientId,
   workspaceLabel = 'Workspace',
   servers = [],
+  spaces = [],
   member = null,
   onClose,
   onSaved,
@@ -62,6 +63,7 @@ export const ClientMemberModal = ({
   const [role, setRole] = useState('DevOps / Infrastructure');
   const [status, setStatus] = useState('active');
   const [assignedServers, setAssignedServers] = useState([]);
+  const [assignedSpaces, setAssignedSpaces] = useState([]);
   const [customPermissions, setCustomPermissions] = useState({ ...DEFAULT_ROLE_PERMS['DevOps / Infrastructure'] });
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -75,6 +77,7 @@ export const ClientMemberModal = ({
       setRole(member.role || 'DevOps / Infrastructure');
       setStatus(member.status || 'active');
       setAssignedServers((member.assignedServers || []).map(String));
+      setAssignedSpaces((member.assignedSpaces || []).map(String));
       setCustomPermissions({
         ...(DEFAULT_ROLE_PERMS[member.role] || DEFAULT_ROLE_PERMS['Client Viewer']),
         ...(member.effectivePermissions || member.customPermissions || {}),
@@ -86,6 +89,7 @@ export const ClientMemberModal = ({
       setRole('DevOps / Infrastructure');
       setStatus('active');
       setAssignedServers([]);
+      setAssignedSpaces([]);
       setCustomPermissions({ ...DEFAULT_ROLE_PERMS['DevOps / Infrastructure'] });
     }
   }, [isOpen, member]);
@@ -98,6 +102,11 @@ export const ClientMemberModal = ({
   const toggleServer = (srvId) => {
     const sid = String(srvId);
     setAssignedServers((prev) => (prev.includes(sid) ? prev.filter((x) => x !== sid) : [...prev, sid]));
+  };
+
+  const toggleSpace = (spId) => {
+    const bid = String(spId);
+    setAssignedSpaces((prev) => (prev.includes(bid) ? prev.filter((x) => x !== bid) : [...prev, bid]));
   };
 
   const toggleModule = (modKey) => {
@@ -114,6 +123,7 @@ export const ClientMemberModal = ({
           status,
           assignedClients: member.assignedClients?.length ? member.assignedClients : [clientId],
           assignedServers,
+          assignedSpaces,
           customPermissions,
           ...(password.trim() ? { password: password.trim() } : {}),
         };
@@ -131,6 +141,7 @@ export const ClientMemberModal = ({
           role,
           assignedClients: [clientId],
           assignedServers,
+          assignedSpaces,
           customPermissions,
         });
         if (res.data?.success) {
@@ -290,6 +301,48 @@ export const ClientMemberModal = ({
                 {assignedServers.length === 0
                   ? `Leave unchecked to allow access to all servers in this ${workspaceLabel.toLowerCase()}.`
                   : `Employee will ONLY see & manage the ${assignedServers.length} selected server(s) upon login.`}
+              </p>
+            </>
+          )}
+        </div>
+
+        {/* Associated Storage Spaces Picker */}
+        <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#090909] border border-slate-200 dark:border-[#1e1e1e] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-[#888] flex items-center gap-1.5">
+              <Database className="w-3.5 h-3.5" />
+              Storage Space Access ({assignedSpaces.length === 0 ? `All ${spaces.length}` : `${assignedSpaces.length} selected`})
+            </span>
+            {assignedSpaces.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setAssignedSpaces([])}
+                className="text-[10px] font-mono text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                Allow all spaces
+              </button>
+            )}
+          </div>
+          {spaces.length === 0 ? (
+            <p className="text-[11px] text-slate-500">No storage buckets in this {workspaceLabel.toLowerCase()} yet.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-32 overflow-y-auto">
+                {spaces.map((b) => (
+                  <label key={b._id} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={assignedSpaces.includes(String(b._id))}
+                      onChange={() => toggleSpace(b._id)}
+                    />
+                    <span className="truncate font-mono">{b.name}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="text-[10px] text-slate-500 dark:text-[#777777]">
+                {assignedSpaces.length === 0
+                  ? `Leave unchecked for all storage buckets in this ${workspaceLabel.toLowerCase()}.`
+                  : `Restricted to ${assignedSpaces.length} storage bucket(s) only.`}
               </p>
             </>
           )}

@@ -998,6 +998,230 @@ const AccountSecuritySection = () => {
   );
 };
 
+const AlertRulesEditorCard = ({ userRole }) => {
+  const { success, error: showError } = useToast();
+  const canEditGlobal = ['Platform Admin', 'DevOps / Infrastructure'].includes(userRole);
+  const canEditProject = ['Platform Admin', 'DevOps / Infrastructure', 'Project Admin', 'Client Admin'].includes(userRole);
+
+  const [projectId, setProjectId] = useState('');
+  const [projects, setProjects] = useState([]);
+  const [rule, setRule] = useState(null);
+  const [hasOverride, setHasOverride] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  const loadRules = (pid = projectId) =>
+    api
+      .get(`/settings/alert-rules${pid ? `?projectId=${pid}` : ''}`)
+      .then((res) => {
+        const d = res.data?.data;
+        if (d) {
+          setRule(d.rule);
+          setProjects(d.projects || []);
+          setHasOverride(Boolean(d.rule?.hasOverride));
+        }
+      })
+      .catch(() => {});
+
+  useEffect(() => {
+    loadRules(projectId);
+  }, [projectId]);
+
+  const canSaveSelected = projectId ? canEditProject : canEditGlobal;
+
+  const saveRules = async (e) => {
+    e.preventDefault();
+    if (!canSaveSelected || !rule) return;
+    setSaving(true);
+    try {
+      const res = await api.put('/settings/alert-rules', {
+        ...(projectId ? { projectId } : {}),
+        cpuWarning: Number(rule.cpuWarning),
+        cpuCritical: Number(rule.cpuCritical),
+        memoryWarning: Number(rule.memoryWarning),
+        memoryCritical: Number(rule.memoryCritical),
+        diskWarning: Number(rule.diskWarning),
+        diskCritical: Number(rule.diskCritical),
+        heartbeatGraceSeconds: Number(rule.heartbeatGraceSeconds),
+        storageWarningPct: Number(rule.storageWarningPct),
+        storageCriticalPct: Number(rule.storageCriticalPct),
+        websiteLatencyMs: Number(rule.websiteLatencyMs),
+        sslExpiryWarningDays: Number(rule.sslExpiryWarningDays),
+        sslExpiryCriticalDays: Number(rule.sslExpiryCriticalDays),
+        websiteHttpChecksEnabled: Boolean(rule.websiteHttpChecksEnabled),
+        costSpikePercent: Number(rule.costSpikePercent),
+        costMonthlyLimit: Number(rule.costMonthlyLimit || 0),
+      });
+      if (res.data?.success) {
+        success(res.data.message || 'Alert rules saved');
+        loadRules(projectId);
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Could not save alert rules');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const resetProjectOverride = async () => {
+    if (!projectId) return;
+    setSaving(true);
+    try {
+      const res = await api.put('/settings/alert-rules', { projectId, resetToGlobal: true });
+      if (res.data?.success) {
+        success(res.data.message || 'Reset to global defaults');
+        loadRules(projectId);
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Failed to reset project rule');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runChecksNow = async () => {
+    setChecking(true);
+    try {
+      const res = await api.post('/alerts/check-now');
+      if (res.data?.success) {
+        const d = res.data.data;
+        success(`Extended checks complete (${d.buckets} buckets, ${d.httpChecksRun} domains checked)`);
+      }
+    } catch (err) {
+      showError(err.response?.data?.error || 'Could not run checks');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const numCls =
+    'w-full bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:border-slate-400 dark:focus:border-white disabled:opacity-60';
+
+  return (
+    <form onSubmit={saveRules} className="rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] p-6 space-y-4 shadow-sm">
+      <div className="border-b border-slate-100 dark:border-[#1f1f1f] pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Bell className="w-4 h-4 text-slate-700 dark:text-white" />
+            Alert Rules &amp; Thresholds
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-[#888888] mt-0.5">
+            Configure global or per-project rules for compute, storage buckets, website HTTP/SSL checks, and cost spikes.
+          </p>
+        </div>
+
+        <select
+          value={projectId}
+          onChange={(e) => setProjectId(e.target.value)}
+          className="bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-lg px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+        >
+          <option value="">Global Defaults (All Servers)</option>
+          {projects.map((p) => (
+            <option key={p._id} value={p._id}>
+              Project: {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {!rule ? (
+        <div className="text-xs text-slate-500 py-4">Loading alert rules...</div>
+      ) : (
+        <>
+          {projectId && (
+            <div className="text-[11px] font-mono text-slate-500 dark:text-[#888888]">
+              {hasOverride ? 'Custom project override active.' : 'Inheriting global defaults — saving creates a custom override for this project.'}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">CPU Warn %</span>
+              <input type="number" min={1} max={100} disabled={!canSaveSelected} value={rule.cpuWarning} onChange={(e) => setRule({ ...rule, cpuWarning: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">CPU Crit %</span>
+              <input type="number" min={1} max={100} disabled={!canSaveSelected} value={rule.cpuCritical} onChange={(e) => setRule({ ...rule, cpuCritical: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">Mem Warn %</span>
+              <input type="number" min={1} max={100} disabled={!canSaveSelected} value={rule.memoryWarning} onChange={(e) => setRule({ ...rule, memoryWarning: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">Mem Crit %</span>
+              <input type="number" min={1} max={100} disabled={!canSaveSelected} value={rule.memoryCritical} onChange={(e) => setRule({ ...rule, memoryCritical: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">Disk Warn %</span>
+              <input type="number" min={1} max={100} disabled={!canSaveSelected} value={rule.diskWarning} onChange={(e) => setRule({ ...rule, diskWarning: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">Disk Crit %</span>
+              <input type="number" min={1} max={100} disabled={!canSaveSelected} value={rule.diskCritical} onChange={(e) => setRule({ ...rule, diskCritical: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">Storage Warn %</span>
+              <input type="number" min={1} max={100} disabled={!canSaveSelected} value={rule.storageWarningPct} onChange={(e) => setRule({ ...rule, storageWarningPct: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">Storage Crit %</span>
+              <input type="number" min={1} max={100} disabled={!canSaveSelected} value={rule.storageCriticalPct} onChange={(e) => setRule({ ...rule, storageCriticalPct: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">HTTP Latency (ms)</span>
+              <input type="number" min={100} max={30000} disabled={!canSaveSelected} value={rule.websiteLatencyMs} onChange={(e) => setRule({ ...rule, websiteLatencyMs: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">SSL Warn (days)</span>
+              <input type="number" min={1} max={90} disabled={!canSaveSelected} value={rule.sslExpiryWarningDays} onChange={(e) => setRule({ ...rule, sslExpiryWarningDays: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">Cost Spike (+%)</span>
+              <input type="number" min={5} max={500} disabled={!canSaveSelected} value={rule.costSpikePercent} onChange={(e) => setRule({ ...rule, costSpikePercent: e.target.value })} className={numCls} />
+            </label>
+            <label>
+              <span className="block text-[11px] text-slate-500 mb-1">Monthly Cap ($)</span>
+              <input type="number" min={0} disabled={!canSaveSelected} value={rule.costMonthlyLimit} onChange={(e) => setRule({ ...rule, costMonthlyLimit: e.target.value })} placeholder="0 = off" className={numCls} />
+            </label>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              disabled={!canSaveSelected}
+              checked={Boolean(rule.websiteHttpChecksEnabled)}
+              onChange={(e) => setRule({ ...rule, websiteHttpChecksEnabled: e.target.checked })}
+            />
+            <span>Run periodic HTTP uptime, HTTP 500 &amp; latency probes on hosted websites</span>
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-[#1f1f1f]">
+            <div className="flex items-center gap-2">
+              {canEditProject && (
+                <Button type="button" size="xs" variant="outline" isLoading={checking} onClick={runChecksNow}>
+                  Run Extended Checks Now
+                </Button>
+              )}
+              {projectId && hasOverride && canSaveSelected && (
+                <Button type="button" size="xs" variant="outline" disabled={saving} onClick={resetProjectOverride}>
+                  Reset to Global
+                </Button>
+              )}
+            </div>
+            {canSaveSelected ? (
+              <Button type="submit" size="sm" isLoading={saving}>
+                Save Alert Rules
+              </Button>
+            ) : (
+              <span className="text-[11px] text-slate-500">Read-only (select a Project or ask Platform Admin)</span>
+            )}
+          </div>
+        </>
+      )}
+    </form>
+  );
+};
+
 export const SettingsPage = () => {
   const { user } = useAuth();
   const { theme, setTheme, isDark } = useTheme();
@@ -1171,38 +1395,8 @@ export const SettingsPage = () => {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Left 2 Cols: Thresholds */}
         <div className="md:col-span-2 space-y-6">
-          {/* Active alert rules (read-only: these are the rules the backend evaluates) */}
-          <div className="rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] p-6 space-y-4 shadow-sm">
-            <div className="border-b border-slate-100 dark:border-[#1f1f1f] pb-3">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">Alert Rules</h3>
-              <p className="text-xs text-slate-500 dark:text-[#888888] mt-0.5">
-                Defaults from the discovery document (§7.5), applied to every server. Per-project rule editing is planned.
-              </p>
-            </div>
-            <table className="w-full text-xs">
-              <thead className="text-[10px] uppercase font-mono text-slate-500 dark:text-[#888888]">
-                <tr>
-                  <th className="text-left font-medium pb-2">Metric</th>
-                  <th className="text-left font-medium pb-2">Warning</th>
-                  <th className="text-left font-medium pb-2">Critical</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-[#1f1f1f] text-slate-700 dark:text-slate-300 font-mono">
-                {ALERT_RULES.map((r) => (
-                  <tr key={r.metric}>
-                    <td className="py-2 font-sans font-medium">{r.metric}</td>
-                    <td className="py-2">{r.warning}</td>
-                    <td className="py-2">{r.critical}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="text-[11px] text-slate-500 dark:text-[#888888]">
-              One alert per server and metric (no repeated emails). Alerts close automatically on recovery and send a recovery email.
-            </p>
-          </div>
-
           {isPlatformAdmin && <AlertEmailCard canManage />}
+          <AlertRulesEditorCard userRole={user?.role} />
         </div>
 
         {/* Right 1 Col: Session & Specs */}
