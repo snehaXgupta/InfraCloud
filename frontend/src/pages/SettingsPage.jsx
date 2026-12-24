@@ -39,14 +39,6 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 
-// Mirrors backend/src/services/thresholdAlerts.js RULES and HEARTBEAT_GRACE_SECONDS
-const ALERT_RULES = [
-  { metric: 'CPU', warning: '> 85% for 10 min', critical: '> 95% for 10 min' },
-  { metric: 'Memory', warning: '> 85% for 10 min', critical: '> 95% for 5 min' },
-  { metric: 'Disk', warning: '> 80%', critical: '> 90%' },
-  { metric: 'Heartbeat', warning: '—', critical: 'none for 3 min' },
-];
-
 const MUTE_OPTIONS = [
   { label: 'Mute for 1 hour', minutes: 60 },
   { label: 'Mute for 8 hours', minutes: 480 },

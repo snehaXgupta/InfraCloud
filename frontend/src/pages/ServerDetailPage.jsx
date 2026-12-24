@@ -159,7 +159,6 @@ const ServerDetailContent = () => {
   const [isAgentModalOpen, setIsAgentModalOpen] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [copiedField, setCopiedField] = useState(null);
-  const [comingSoonModal, setComingSoonModal] = useState(null);
   const [isAddSiteModalOpen, setIsAddSiteModalOpen] = useState(false);
   const [selectedVhostConfig, setSelectedVhostConfig] = useState(null);
   const [deleteTargetSite, setDeleteTargetSite] = useState(null);
@@ -1536,31 +1535,6 @@ const ServerDetailContent = () => {
         onClose={() => setIsOpModalOpen(false)}
         onOperationCompleted={() => fetchServerDetails()}
       />
-
-      {/* Coming Soon Modal */}
-      <Modal
-        isOpen={!!comingSoonModal}
-        onClose={() => setComingSoonModal(null)}
-        title={comingSoonModal?.title || 'Feature Notice'}
-        maxWidth="max-w-md"
-      >
-        <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
-          <div className="p-3 rounded-lg bg-slate-100 dark:bg-[#111111] border border-slate-200 dark:border-[#222222] text-slate-900 dark:text-white">
-            {comingSoonModal?.feature}
-          </div>
-          <p className="text-slate-500 dark:text-[#888888]">
-            Phase 1 is strictly scoped to the unified control plane, telemetry ingestion, approved catalog actions, and RBAC compliance.
-          </p>
-          <div className="flex justify-end pt-2">
-            <button
-              onClick={() => setComingSoonModal(null)}
-              className="px-4 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-black font-semibold text-xs hover:bg-slate-800 dark:hover:bg-[#eaeaea] transition-colors"
-            >
-              Understood
-            </button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 };

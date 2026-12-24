@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Server,
   Plus,
@@ -23,11 +23,12 @@ import { useToast } from '../context/ToastContext';
 
 export const ServersPage = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [servers, setServers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || 'all');
   const [providerFilter, setProviderFilter] = useState('all');
   const [viewMode, setViewMode] = useState(() => {
     try {
@@ -59,6 +60,21 @@ export const ServersPage = () => {
       setIsLoading(false);
       setIsRefreshing(false);
     }
+  };
+
+  useEffect(() => {
+    const paramStatus = searchParams.get('status') || 'all';
+    setStatusFilter(paramStatus);
+  }, [searchParams]);
+
+  const handleStatusChange = (nextStatus) => {
+    setStatusFilter(nextStatus);
+    if (nextStatus === 'all') {
+      searchParams.delete('status');
+    } else {
+      searchParams.set('status', nextStatus);
+    }
+    setSearchParams(searchParams, { replace: true });
   };
 
   useEffect(() => {
@@ -125,7 +141,7 @@ export const ServersPage = () => {
           <div className="flex items-center gap-2">
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => handleStatusChange(e.target.value)}
               className="bg-slate-50 dark:bg-black border border-slate-200 dark:border-[#222222] rounded-md px-2.5 py-1.5 text-xs text-slate-700 dark:text-slate-200 focus:outline-none focus:border-slate-400 dark:focus:border-white transition-colors"
             >
               <option value="all">All Statuses</option>
@@ -133,6 +149,7 @@ export const ServersPage = () => {
               <option value="warning">Warning</option>
               <option value="critical">Critical</option>
               <option value="offline">Offline</option>
+              <option value="maintenance">Maintenance</option>
             </select>
 
             <select

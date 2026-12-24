@@ -67,39 +67,18 @@ export const DashboardPage = () => {
   }, []);
 
   const counts = summary?.counts || {
-    users: 8,
-    activeUsers: 8,
+    users: 0,
+    activeUsers: 0,
     servers: servers.length || 0,
     activeServers: servers.length || 0,
     totalStorageUsedGb: 0,
   };
 
-  const activities = summary?.activities || [
-    {
-      _id: '1',
-      category: 'login',
-      title: `User ${user?.email || 'puneet@simpel.ai'} logged in`,
-      timestamp: new Date().toISOString(),
-    },
-    {
-      _id: '2',
-      category: 'login',
-      title: `User ${user?.email || 'puneet@simpel.ai'} logged in`,
-      timestamp: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
-    },
-    {
-      _id: '3',
-      category: 'login',
-      title: `User ${user?.email || 'puneet@simpel.ai'} logged in`,
-      timestamp: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
-    },
-    {
-      _id: '4',
-      category: 'logout',
-      title: 'User logged out',
-      timestamp: new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString(),
-    },
-  ];
+  const activeServerCount = servers.filter((s) => s.status === 'healthy' || s.status === 'active').length;
+  const offlineServerCount = servers.filter((s) => s.status === 'offline').length;
+  const alertServerCount = servers.filter((s) => s.status === 'warning' || s.status === 'critical').length;
+
+  const activities = summary?.activities || [];
 
   const formatActivityTime = (dateStr) => {
     if (!dateStr) return 'Sep 30, 2026, 05:49 AM';
@@ -171,10 +150,10 @@ export const DashboardPage = () => {
           </div>
           <div className="mt-3">
             <div className="text-3xl font-semibold text-slate-900 dark:text-white tracking-tight">
-              {counts.users || 8}
+              {counts.users ?? 0}
             </div>
             <div className="text-xs text-slate-500 dark:text-[#666666] mt-1 font-mono">
-              {counts.activeUsers || counts.users || 8} active
+              {counts.activeUsers ?? counts.users ?? 0} active
             </div>
           </div>
         </div>
@@ -192,14 +171,50 @@ export const DashboardPage = () => {
             <div className="text-3xl font-semibold text-slate-900 dark:text-white tracking-tight">
               {servers.length}
             </div>
-            <div className="text-xs text-slate-500 dark:text-[#666666] mt-1 font-mono">
-              {servers.filter((s) => s.status === 'healthy' || s.status === 'active').length} active
+            <div className="flex items-center flex-wrap gap-2 mt-1.5 text-xs font-mono">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate('/servers?status=healthy');
+                }}
+                className="text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+              >
+                {activeServerCount} active
+              </button>
+              {offlineServerCount > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate('/servers?status=offline');
+                  }}
+                  className="text-slate-500 dark:text-[#888] hover:text-slate-900 dark:hover:text-white hover:underline cursor-pointer"
+                >
+                  · {offlineServerCount} offline
+                </button>
+              )}
+              {alertServerCount > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate('/alerts');
+                  }}
+                  className="text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                >
+                  · {alertServerCount} alert{alertServerCount === 1 ? '' : 's'}
+                </button>
+              )}
             </div>
           </div>
         </div>
 
         {/* Card 3: Storage Used */}
-        <div className="p-5 rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] hover:border-slate-300 dark:hover:border-[#333333] transition-colors flex flex-col justify-between shadow-sm">
+        <div
+          onClick={() => navigate('/spaces')}
+          className="p-5 rounded-xl bg-white dark:bg-[#0a0a0a] border border-slate-200 dark:border-[#1f1f1f] hover:border-slate-300 dark:hover:border-[#333333] transition-colors cursor-pointer flex flex-col justify-between shadow-sm"
+        >
           <div className="flex items-center justify-between text-slate-500 dark:text-[#888888] text-xs font-medium">
             <span>Storage Used</span>
             <HardDrive className="w-4 h-4 text-slate-400 dark:text-[#666]" />
